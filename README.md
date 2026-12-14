@@ -90,7 +90,7 @@ Audiobookshelf has its own Google login too, if you want her to use the same acc
 
 ## Updating
 
-When this repo changes, open the stack in Portainer and click **Pull and redeploy**. If a code change doesn't show up, delete the `storytime:local` image under **Images**, then redeploy so it's rebuilt. You can also turn on Portainer's **GitOps updates** to redeploy automatically when the repo changes.
+When this repo changes, open the stack in Portainer and click **Pull and redeploy**. The Story Time image is rebuilt from the repo on every deploy (`pull_policy: build`), so code changes always apply. You can also turn on Portainer's **GitOps updates** to redeploy automatically when the repo changes.
 
 ## Settings
 

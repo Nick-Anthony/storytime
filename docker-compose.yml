@@ -69,6 +69,7 @@ services:
   storytime:
     build: ./app
     image: storytime:local
+    pull_policy: build   # rebuild from the repo on every (re)deploy so code updates apply
     container_name: storytime
     restart: unless-stopped
     environment:
