@@ -42,11 +42,16 @@
       <form id="search-form" class="search" role="search">
         <label for="q" class="big-label">What would you like to listen to?</label>
         <div class="search-row">
-          <input id="q" type="search" placeholder="Book title or author" autocomplete="off" enterkeyhint="search" required>
+          <div class="q-wrap">
+            <input id="q" type="search" placeholder="Book title or author" autocomplete="off" autocorrect="on" spellcheck="true"
+                   enterkeyhint="search" required aria-autocomplete="list" aria-controls="suggest">
+            <ul id="suggest" class="suggest" role="listbox" hidden></ul>
+          </div>
           <button type="submit" class="primary">Search</button>
         </div>
       </form>
       <p id="status" class="status" aria-live="polite"></p>
+      <div id="didyoumean" class="chips" hidden></div>
       <div id="results" class="grid"></div>
       <details id="other-wrap" hidden>
         <summary>Not ready right away (<span id="other-count"></span>)</summary>

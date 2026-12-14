@@ -63,6 +63,33 @@ input:focus { outline: none; border-color: var(--accent); }
 .primary.done { background: var(--accent-soft); color: var(--accent); }
 
 .status { color: var(--muted); font-size: 1.05rem; min-height: 1.4em; }
+.status .linkish { background: none; border: 0; padding: 0; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }
+
+/* type-ahead list under the search box */
+.q-wrap { position: relative; flex: 1; display: flex; }
+.q-wrap input { flex: 1; width: 100%; }
+.suggest {
+  position: absolute; z-index: 20; top: calc(100% + 6px); left: 0; right: 0;
+  margin: 0; padding: 6px; list-style: none;
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+  box-shadow: 0 10px 30px rgba(0,0,0,.15); max-height: 60vh; overflow-y: auto;
+}
+.suggest li {
+  display: flex; align-items: center; gap: 12px; padding: 8px 10px; border-radius: 12px;
+  cursor: pointer; min-height: 56px;
+}
+.suggest li:hover, .suggest li.active { background: var(--accent-soft); }
+.suggest img { width: 40px; height: 40px; border-radius: 6px; object-fit: cover; flex: none; background: var(--line); }
+.suggest .s-title { font-weight: 600; font-size: 1.05rem; line-height: 1.25; }
+.suggest .s-author { color: var(--muted); font-size: .95rem; }
+
+/* "Did you mean" buttons */
+.chips { display: flex; flex-wrap: wrap; gap: 10px; margin: 4px 0 16px; }
+.chips button {
+  border: 1px solid var(--line); background: var(--surface); color: var(--ink);
+  border-radius: 999px; padding: 10px 16px; font-size: 1.05rem; cursor: pointer; text-align: left;
+}
+.chips button small { color: var(--muted); }
 .hint { color: var(--muted); }
 .hint.big { font-size: 1.05rem; }
 .error { color: var(--warn); font-weight: 600; }

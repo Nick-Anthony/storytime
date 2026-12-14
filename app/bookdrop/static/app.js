@@ -37,17 +37,34 @@ const prettySize = (b) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.rou
 
 /* ---------- search ---------- */
 
-$("#search-form").addEventListener("submit", async (e) => {
+$("#search-form").addEventListener("submit", (e) => {
   e.preventDefault();
   const q = $("#q").value.trim();
-  if (!q) return;
+  if (q) runSearch(q);
+});
+
+function quoted(text) {
+  const b = document.createElement("b");
+  b.textContent = `“${text}”`;
+  return b;
+}
+
+let searchSeq = 0;
+
+async function runSearch(q, exact = false) {
+  const seq = ++searchSeq; // only the newest search may fill the page
+  hideSuggestions();
+  $("#q").value = q;
   $("#q").blur();
   $("#results").innerHTML = "";
   $("#other").innerHTML = "";
   $("#other-wrap").hidden = true;
+  $("#didyoumean").hidden = true;
+  $("#didyoumean").innerHTML = "";
   $("#status").textContent = "Looking… this can take up to a minute.";
   try {
-    const data = await api(`/api/search?q=${encodeURIComponent(q)}`);
+    const data = await api(`/api/search?q=${encodeURIComponent(q)}${exact ? "&exact=1" : ""}`);
+    if (seq !== searchSeq) return;
     data.ready.forEach((c) => $("#results").append(card(c)));
     data.other.forEach((c) => $("#other").append(card(c)));
     if (data.other.length) {
@@ -58,13 +75,114 @@ $("#search-form").addEventListener("submit", async (e) => {
       $("#status").textContent = data.ready.length === 1 ? "1 book ready to listen:" : `${data.ready.length} books ready to listen:`;
     } else if (data.other_count) {
       $("#status").textContent = "Found it, but it isn't ready to download right now. Try another title, or check back in a few days.";
+    } else if (data.suggestions && data.suggestions.length) {
+      $("#status").replaceChildren("Couldn't find ", quoted(q), ". Did you mean:");
+      showDidYouMean(data.suggestions);
     } else {
       $("#status").textContent = "Couldn't find that one. Try just the title, or just the author's last name.";
     }
+    if (data.corrected) {
+      // Searched for what she most likely meant; say so, and offer the original spelling.
+      $("#q").value = data.corrected;
+      const again = document.createElement("button");
+      again.type = "button";
+      again.className = "linkish";
+      again.textContent = `search for “${q}” instead`;
+      again.addEventListener("click", () => runSearch(q, true));
+      const p = document.createElement("span");
+      p.append("Showing results for ", quoted(data.corrected), " (", again, "). ");
+      $("#status").prepend(p);
+    }
   } catch (err) {
-    if (err.message !== "login") $("#status").textContent = err.message;
+    if (err.message !== "login" && seq === searchSeq) $("#status").textContent = err.message;
+  }
+}
+
+function showDidYouMean(books) {
+  const box = $("#didyoumean");
+  for (const b of books) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.textContent = b.title;
+    if (b.author) {
+      const by = document.createElement("small");
+      by.textContent = ` by ${b.author}`;
+      btn.append(by);
+    }
+    btn.addEventListener("click", () => runSearch(b.title));
+    box.append(btn);
+  }
+  box.hidden = false;
+}
+
+/* ---------- type-ahead suggestions ---------- */
+
+let suggestTimer = null;
+let suggestSeq = 0;
+let suggestActive = -1;
+
+function hideSuggestions() {
+  clearTimeout(suggestTimer);
+  suggestSeq++; // ignore answers still on their way
+  suggestActive = -1;
+  $("#suggest").hidden = true;
+  $("#suggest").innerHTML = "";
+}
+
+$("#q").addEventListener("input", () => {
+  clearTimeout(suggestTimer);
+  const q = $("#q").value.trim();
+  if (q.length < 3) return hideSuggestions();
+  suggestTimer = setTimeout(async () => {
+    const seq = ++suggestSeq;
+    let books = [];
+    try { books = (await api(`/api/suggest?q=${encodeURIComponent(q)}`)).books; } catch { return; }
+    if (seq !== suggestSeq || document.activeElement !== $("#q")) return;
+    const list = $("#suggest");
+    list.innerHTML = "";
+    suggestActive = -1;
+    for (const b of books) {
+      const li = document.createElement("li");
+      li.setAttribute("role", "option");
+      const img = document.createElement("img");
+      img.alt = "";
+      img.loading = "lazy";
+      if (b.cover) img.src = b.cover;
+      const text = document.createElement("div");
+      const t = document.createElement("div");
+      t.className = "s-title";
+      t.textContent = b.title;
+      const a = document.createElement("div");
+      a.className = "s-author";
+      a.textContent = b.author ? `by ${b.author}` : "";
+      text.append(t, a);
+      li.append(img, text);
+      // pointerdown, not click: fires before the box loses focus and the list closes
+      li.addEventListener("pointerdown", (e) => { e.preventDefault(); runSearch(b.title); });
+      list.append(li);
+    }
+    list.hidden = books.length === 0;
+  }, 300);
+});
+
+$("#q").addEventListener("keydown", (e) => {
+  const items = [...document.querySelectorAll("#suggest li")];
+  if (!items.length || $("#suggest").hidden) return;
+  if (e.key === "Escape") {
+    e.preventDefault(); // close the list, but keep what she typed
+    return hideSuggestions();
+  }
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    suggestActive = (suggestActive + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+    items.forEach((li, i) => li.classList.toggle("active", i === suggestActive));
+  } else if (e.key === "Enter" && suggestActive >= 0) {
+    e.preventDefault();
+    runSearch(items[suggestActive].querySelector(".s-title").textContent);
   }
 });
+
+$("#q").addEventListener("blur", () => setTimeout(hideSuggestions, 150));
 
 function card(c) {
   const el = $("#card-tpl").content.firstElementChild.cloneNode(true);

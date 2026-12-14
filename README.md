@@ -144,6 +144,7 @@ When this repo changes, open the stack in Portainer and click **Pull and redeplo
 - `app/bookdrop/main.py`: the API and the page. `static/` holds the web page itself.
 - `abb.py`: built-in AudiobookBay search. It reads the search results, then each book's page for its info hash and trackers (cached in `storytime/abb_hashes.json`).
 - `prowlarr.py`: searches Prowlarr and works out each result's info hash.
+- `suggest.py`: spelling help. Type-ahead titles from Apple Books, and when a search finds nothing, a retry with the corrected title or author ("Showing results for …").
 - `torbox.py`: the cached check, adding books, and status.
 - `library.py`: refreshes the WebDAV listing, finds the folder in the mount, links its audio files into `library/Author/Title`, then scans and matches in Audiobookshelf.
 - `jobs.py`: requests (saved in `storytime/jobs.json` under `APPDATA_DIR`), plus the re-add check.

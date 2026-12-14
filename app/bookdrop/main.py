@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import abb, auth, config, covers, demo, jobs, library, prowlarr, torbox
+from . import abb, auth, config, covers, demo, jobs, library, prowlarr, suggest, torbox
 from .titles import audio_format, clean, group_key, overlap
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -119,12 +119,40 @@ async def _search_sources(q: str) -> list[dict]:
     return releases
 
 
+@app.get("/api/suggest")
+async def suggestions(q: str):
+    """Real book titles for what she's typing, for the list under the search box."""
+    q = q.strip()
+    if len(q) < 3:
+        return {"books": []}
+    return {"books": await suggest.suggest(http, q)}
+
+
 @app.get("/api/search")
-async def search(q: str):
+async def search(q: str, exact: bool = False):
     q = q.strip()
     if len(q) < 2:
         raise HTTPException(400, "Type a little more")
+    result = await _run_search(q)
+    if exact or result["ready"] or result["other_count"]:
+        return result
+    # Nothing at all: probably a typo. Search again for what she most likely meant.
+    books = await suggest.suggest(http, q)
+    fixed = suggest.correction(q, books)
+    if fixed:
+        log.info("no results for %r, trying %r", q, fixed)
+        retry = await _run_search(fixed)
+        if retry["ready"] or retry["other_count"]:
+            retry["corrected"] = fixed
+            return retry
+    # Still nothing: offer the closest real titles to tap on (not ones already tried).
+    tried = {suggest.norm(q), suggest.norm(fixed or "")}
+    result["suggestions"] = [{"title": b["title"], "author": b["author"]}
+                             for b in books if suggest.norm(b["title"]) not in tried][:4]
+    return result
 
+
+async def _run_search(q: str) -> dict:
     if config.DEMO:
         releases = demo.search(q)
     else:
