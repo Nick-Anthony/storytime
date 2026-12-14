@@ -78,13 +78,15 @@ function card(c) {
   badges.append(`${fmt}${prettySize(c.best.size)}`);
 
   // Cover + clean title/author, loaded after the card is on screen.
+  // Falls back to the cover from the search source if Apple Books / Open Library have none.
+  const useSourceCover = () => { if (c.cover) el.querySelector(".cover img").src = c.cover; };
   api(`/api/meta?title=${encodeURIComponent(c.release_title)}`).then((m) => {
-    if (!m || !m.title) return;
+    if (!m || !m.title) return useSourceCover();
     Object.assign(meta, m);
     el.querySelector(".title").textContent = m.title;
     el.querySelector(".author").textContent = m.author ? `by ${m.author}` : "";
-    if (m.cover) el.querySelector(".cover img").src = m.cover;
-  }).catch(() => {});
+    if (m.cover) el.querySelector(".cover img").src = m.cover; else useSourceCover();
+  }).catch(useSourceCover);
 
   const btn = el.querySelector(".get");
   if (!c.cached) btn.textContent = "Try to get it";

@@ -20,6 +20,13 @@ PROWLARR_CATEGORIES = [c for c in _env("PROWLARR_CATEGORIES", "3030").split(",")
 # Optional: only search these Prowlarr indexer ids (comma separated).
 PROWLARR_INDEXER_IDS = [i for i in _env("PROWLARR_INDEXER_IDS").split(",") if i.strip()]
 
+# Built-in AudiobookBay search (Prowlarr dropped its AudiobookBay indexer).
+ABB_ENABLED = _flag("ABB_ENABLED", True)
+# The site moves between domains now and then; change this if searches start failing.
+ABB_URL = _env("ABB_URL", "https://audiobookbay.lu").rstrip("/")
+ABB_PAGES = int(_env("ABB_PAGES", "2"))
+ABB_MAX_RESULTS = int(_env("ABB_MAX_RESULTS", "20"))
+
 TORBOX_API_KEY = _env("TORBOX_API_KEY")
 TORBOX_BASE = _env("TORBOX_BASE", "https://api.torbox.app/v1/api").rstrip("/")
 
@@ -54,4 +61,5 @@ PUBLIC_URL = _env("PUBLIC_URL").rstrip("/")
 AUTH_MODE = "google" if GOOGLE_CLIENT_ID else "password" if APP_PASSWORD else "none"
 
 # Demo mode: fake search results and downloads, for trying the UI without Prowlarr/TorBox.
-DEMO = _flag("DEMO_MODE", False) or not (PROWLARR_URL and PROWLARR_API_KEY and TORBOX_API_KEY)
+PROWLARR_READY = bool(PROWLARR_URL and PROWLARR_API_KEY)
+DEMO = _flag("DEMO_MODE", False) or not TORBOX_API_KEY or not (PROWLARR_READY or ABB_ENABLED)

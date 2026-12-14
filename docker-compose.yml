@@ -78,6 +78,8 @@ services:
       - PROWLARR_API_KEY=${PROWLARR_API_KEY:-}
       - PROWLARR_CATEGORIES=${PROWLARR_CATEGORIES:-3030}
       - PROWLARR_INDEXER_IDS=${PROWLARR_INDEXER_IDS:-}
+      - ABB_ENABLED=${ABB_ENABLED:-true}
+      - ABB_URL=${ABB_URL:-https://audiobookbay.lu}
       - TORBOX_API_KEY=${TORBOX_API_KEY}
       - ALLOW_UNCACHED=${ALLOW_UNCACHED:-false}
       - ABS_URL=http://storytime-abs:80

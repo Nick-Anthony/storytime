@@ -3,7 +3,7 @@
 A simple audiobook request site for the family. **No audiobooks are stored on your server.** They stay on TorBox and stream through a read-only mount.
 
 1. She searches for a title or author on the Story Time site.
-2. Prowlarr searches your indexers, then TorBox is asked which results are already cached. **By default only cached books are shown**, so whatever she picks is ready in minutes.
+2. Story Time searches **AudiobookBay** (built in) and any indexers you add to Prowlarr, then asks TorBox which results are already cached. **By default only cached books are shown**, so whatever she picks is ready in minutes.
 3. Each result gets a cover image and a clean title and author, from Apple Books (or Open Library if Apple has no match).
 4. When she taps **Get this book**, the book is added to your TorBox account. TorBox's WebDAV is mounted by rclone, so the book shows up as a folder.
 5. Audiobookshelf reads its library from that folder. Story Time triggers a scan, then a quick match against Audible for the cover, title, author and narrator.
@@ -33,16 +33,21 @@ iPhone ─ AudioBooth ─► Cloudflare ─► storytime-abs:80 ◄────�
    - Repository URL: `https://github.com/Nick-Anthony/storytime`.
    - The repo is private, so turn on **Authentication**. Use your GitHub username, and as the password a [fine-grained personal access token](https://github.com/settings/personal-access-tokens/new) with read-only *Contents* access to this repo.
    - Compose path: `docker-compose.yml`.
-2. **Environment variables:** click **Advanced mode** and paste the contents of [`.env.example`](.env.example). For the first deploy, only `TORBOX_API_KEY` must be filled in. Check `APPDATA_DIR`, which defaults to `/home/nick/storytime`.
-3. Click **Deploy the stack**. Portainer builds the Story Time image from the repo and starts everything. The site opens in **demo mode** at `http://<minilab>:8080` until Prowlarr is set up.
+2. **Environment variables:** click **Advanced mode** and paste the contents of [`.env.example`](.env.example). For the first deploy, only `TORBOX_API_KEY` must be filled in. That's enough for real searches, because AudiobookBay is built in. Check `APPDATA_DIR`, which defaults to `/home/nick/storytime`.
+3. Click **Deploy the stack**. Portainer builds the Story Time image from the repo and starts everything. The site opens at `http://<minilab>:8080` (in demo mode until `TORBOX_API_KEY` is set).
 4. **Check the TorBox mount:** run `ls /mnt/torbox` on the host. You should see your TorBox downloads. If not, check the `storytime-rclone` container logs.
 
-## Set up Prowlarr (`http://<minilab>:9696`)
+## Set up Prowlarr (`http://<minilab>:9696`), optional
+
+AudiobookBay is built into Story Time, because Prowlarr no longer includes it. Prowlarr is only needed for **extra** sources, such as Knaben, The Pirate Bay or 1337x. Skip this section if AudiobookBay finds enough.
+
 
 1. Settings → Indexers → add a **FlareSolverr** proxy with host `http://storytime-flaresolverr:8191` and tag `flare`.
-2. Indexers → Add Indexer → add AudiobookBay and any other audiobook sources. Give the tag `flare` to any that sit behind Cloudflare.
+2. Indexers → Add Indexer → add extra sources, for example **Knaben** (turn on *Prefer Magnet URL*). Give the tag `flare` to any that sit behind Cloudflare.
+   - General sites don't always file audiobooks under *Audio/Audiobook*. If their results show in Prowlarr but not on the site, clear `PROWLARR_CATEGORIES`.
 3. To check it works, search something in Prowlarr's own Search page with the category set to *Audio/Audiobook*.
-4. Settings → General → copy the **API key**.
+4. Settings → General → copy the **API key** into `PROWLARR_API_KEY`.
+5. Settings → General → **Allowed Hosts** (if Prowlarr asks for it): include `storytime-prowlarr`, then restart the container.
 
 ## Set up Audiobookshelf (`http://<minilab>:13378`)
 
@@ -54,7 +59,7 @@ iPhone ─ AudioBooth ─► Cloudflare ─► storytime-abs:80 ◄────�
 
 ## Finish the settings
 
-In Portainer, open the stack. Under **Environment variables**, fill in `PROWLARR_API_KEY`, `ABS_TOKEN` and `ABS_LIBRARY_ID`, then click **Update the stack**. The demo banner disappears.
+In Portainer, open the stack. Under **Environment variables**, fill in `ABS_TOKEN` and `ABS_LIBRARY_ID` (and `PROWLARR_API_KEY` if you set up Prowlarr), then click **Update the stack**.
 
 ## Cloudflare tunnel
 
@@ -97,7 +102,9 @@ When this repo changes, open the stack in Portainer and click **Pull and redeplo
 | Variable | What it does |
 |---|---|
 | `TORBOX_API_KEY` | **Required.** Used for the cached check, adding books, and the WebDAV mount |
-| `PROWLARR_API_KEY` | **Required** for real searches (demo mode until it's set) |
+| `ABB_ENABLED` | Built-in AudiobookBay search (default `true`) |
+| `ABB_URL` | AudiobookBay's address (default `https://audiobookbay.lu`). Change it if the site moves |
+| `PROWLARR_API_KEY` | Optional: adds the indexers you set up in Prowlarr |
 | `ABS_TOKEN`, `ABS_LIBRARY_ID` | **Required** for books to appear quickly and get matched |
 | `APPDATA_DIR` | Settings and databases for all the containers (default `/home/nick/storytime`) |
 | `TORBOX_MOUNT_DIR` | Mount point on the host (default `/mnt/torbox`) |
@@ -122,7 +129,9 @@ When this repo changes, open the stack in Portainer and click **Pull and redeplo
 ## Troubleshooting
 
 - **The stack won't start, or `storytime-rclone` stays unhealthy:** `TORBOX_API_KEY` is missing or wrong, or WebDAV isn't on your TorBox plan. Check the `storytime-rclone` logs.
-- **"Couldn't find that one" for everything:** search in Prowlarr itself. If it finds nothing there either, the indexer is broken, or needs the FlareSolverr tag.
+- **"Couldn't find that one" for everything:** check `docker logs storytime`. Each search logs how many results AudiobookBay and Prowlarr returned.
+  - **AudiobookBay errors or 0 results:** the site may have moved. Open it in a browser, find its current address, and set `ABB_URL` to it.
+  - **Prowlarr shows 0:** search in Prowlarr itself. If it finds nothing there either, the indexer is broken, or needs the FlareSolverr tag.
 - **Results found but nothing "Ready now":** nothing is cached on TorBox for that title. Set `ALLOW_UNCACHED=true` to allow slow downloads.
 - **Stuck on "Adding it to your library":** run `ls /mnt/torbox` on the host. TorBox's WebDAV can take up to 15 minutes to list a new download.
 - **"Audiobookshelf didn't pick it up":** the library folder must be `/audiobooks`, and `ABS_TOKEN` must be an admin user's token.
@@ -130,6 +139,7 @@ When this repo changes, open the stack in Portainer and click **Pull and redeplo
 ## Code
 
 - `app/bookdrop/main.py`: the API and the page. `static/` holds the web page itself.
+- `abb.py`: built-in AudiobookBay search. It reads the search results, then each book's page for its info hash and trackers (cached in `storytime/abb_hashes.json`).
 - `prowlarr.py`: searches Prowlarr and works out each result's info hash.
 - `torbox.py`: the cached check, adding books, and status.
 - `library.py`: refreshes the WebDAV listing, finds the folder in the mount, then scans and matches in Audiobookshelf.

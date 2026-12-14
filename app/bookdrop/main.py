@@ -1,4 +1,5 @@
 """Web server: the page, search, covers, requests."""
+import asyncio
 import logging
 import os
 import secrets
@@ -11,7 +12,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import auth, config, covers, demo, jobs, library, prowlarr, torbox
+from . import abb, auth, config, covers, demo, jobs, library, prowlarr, torbox
 from .titles import audio_format, clean, group_key, overlap
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -46,6 +47,7 @@ async def lifespan(_app: FastAPI):
     os.makedirs(config.DATA_DIR, exist_ok=True)
     auth.init(_secret())
     covers.load()
+    abb.load()
     jobs.load()
     http = httpx.AsyncClient(headers={"User-Agent": "bookdrop-homelab/1.0"})
     jobs.start_background()
@@ -95,6 +97,28 @@ def _public(rel: dict) -> dict:
     return {k: rel[k] for k in ("id", "title", "size", "seeders", "indexer", "format", "cached")}
 
 
+async def _search_sources(q: str) -> list[dict]:
+    """Ask Prowlarr and AudiobookBay at the same time; one failing doesn't sink the other."""
+    names, tasks = [], []
+    if config.PROWLARR_READY:
+        names.append("Prowlarr")
+        tasks.append(prowlarr.search(http, q))
+    if config.ABB_ENABLED:
+        names.append("AudiobookBay")
+        tasks.append(abb.search(http, q))
+    releases, failures = [], 0
+    for name, result in zip(names, await asyncio.gather(*tasks, return_exceptions=True)):
+        if isinstance(result, Exception):
+            failures += 1
+            log.error("%s search failed: %s", name, result)
+        else:
+            log.info("%s: %d results for %r", name, len(result), q)
+            releases += result
+    if tasks and failures == len(tasks):
+        raise HTTPException(502, "Search isn't working right now. Try again in a minute.")
+    return releases
+
+
 @app.get("/api/search")
 async def search(q: str):
     q = q.strip()
@@ -104,11 +128,7 @@ async def search(q: str):
     if config.DEMO:
         releases = demo.search(q)
     else:
-        try:
-            releases = await prowlarr.search(http, q)
-        except httpx.HTTPError as e:
-            log.error("Prowlarr search failed: %s", e)
-            raise HTTPException(502, "Search isn't working right now. Try again in a minute.")
+        releases = await _search_sources(q)
         seen, unique = set(), []
         for rel in releases:
             key = rel["hash"] or rel["id"]
@@ -128,7 +148,7 @@ async def search(q: str):
     groups: dict[str, dict] = {}
     for rel in releases:
         rel.setdefault("cached", False)
-        rel["format"] = audio_format(rel["title"])
+        rel["format"] = rel.get("format") or audio_format(rel["title"])
         _remember(rel)
         key = group_key(rel["title"]) or rel["id"]
         groups.setdefault(key, {"key": key, "releases": []})["releases"].append(rel)
@@ -140,6 +160,7 @@ async def search(q: str):
         card = {
             "name": clean(best["title"]),
             "release_title": best["title"],
+            "cover": next((r["cover"] for r in rels if r.get("cover")), ""),
             "cached": best["cached"],
             "relevance": overlap(q, best["title"]),
             "best": _public(best),
