@@ -5,8 +5,8 @@ A simple audiobook request site for the family. **No audiobooks are stored on yo
 1. She searches for a title or author on the Story Time site.
 2. Story Time searches **AudiobookBay** (built in) and any indexers you add to Prowlarr, then asks TorBox which results are already cached. **By default only cached books are shown**, so whatever she picks is ready in minutes.
 3. Each result gets a cover image and a clean title and author, from Apple Books (or Open Library if Apple has no match).
-4. When she taps **Get this book**, the book is added to your TorBox account. TorBox's WebDAV is mounted by rclone, so the book shows up as a folder.
-5. Audiobookshelf reads its library from that folder. Story Time triggers a scan, then a quick match against Audible for the cover, title, author and narrator.
+4. When she taps **Get this book**, the book is added to your TorBox account. TorBox's WebDAV is mounted by rclone, so the book shows up as a folder. Story Time then adds a small `Author/Title` folder of links to it in the library, so Audiobookshelf only ever sees the books she requested, not the rest of your TorBox account (Stremio, movies, music).
+5. Audiobookshelf reads its library from those links. Story Time triggers a scan, then a quick match against Audible for the cover, title, author and narrator.
 6. The book shows up in **AudioBooth** on her iPhone. She can stream it or download it for offline listening, and her place is saved on the server.
 
 ```
@@ -14,7 +14,8 @@ iPhone ─ Safari ─► Cloudflare ─► storytime:8080 ─► storytime-prowl
                                       ├─► TorBox API: cached check, add to account
                                       └─► rescan + match in Audiobookshelf
 
-TorBox WebDAV ─► storytime-rclone mount /mnt/torbox (read-only, 5 GB / 3-day cache) ─► storytime-abs
+TorBox WebDAV ─► storytime-rclone mount /mnt/torbox (read-only, 5 GB / 3-day cache)
+                     └─► library/Author/Title (links to requested books only) ─► storytime-abs
 iPhone ─ AudioBooth ─► Cloudflare ─► storytime-abs:80 ◄───────────────────────────────────┘
 ```
 
@@ -52,8 +53,8 @@ AudiobookBay is built into Story Time, because Prowlarr no longer includes it. P
 ## Set up Audiobookshelf (`http://<minilab>:13378`)
 
 1. Create the admin account.
-2. Add a Library of type **Books** with the folder **`/audiobooks`**. That's the TorBox mount, read-only.
-3. In the library's settings, turn **off** the folder watcher. Changes on a network mount aren't detected anyway; Story Time triggers scans itself.
+2. Add a Library of type **Books** with the folder **`/audiobooks`**. That's Story Time's library folder (`APPDATA_DIR/library` on the host): links to requested books only.
+3. In the library's settings, turn **off** the folder watcher. Story Time triggers scans itself.
 4. Settings → Users → create a **non-admin user for your mom**, so her listening progress is her own.
 5. Copy your admin user's **API token**, and the **library id**: the long id in the address bar after `/library/` when the library is open.
 
@@ -121,7 +122,8 @@ When this repo changes, open the stack in Portainer and click **Pull and redeplo
 
 ## Things to know
 
-- **Your whole TorBox account shows up in the mount.** Audiobookshelf ignores videos, but if you also use TorBox for music, those albums may appear as "books". A separate TorBox account for audiobooks avoids that.
+- **Your whole TorBox account shows up in the mount, but not in Audiobookshelf.** Audiobookshelf reads `/audiobooks`, which only holds links to the books requested through Story Time. Using the same TorBox account for Stremio is fine.
+- **Don't point an Audiobookshelf library at `/torbox`.** That's the raw mount, with everything in your TorBox account.
 - **Deleting a book from TorBox's dashboard** (or through the read-only mount) removes it. The re-add check will bring it back if it's still in her request list.
 - **If the rclone container restarts,** restart `storytime-abs` and `storytime` too, so they see the fresh mount.
 - **Port clashes:** if you already run something on 8080, 9696 or 13378, change `STORYTIME_PORT`, `PROWLARR_PORT` or `ABS_PORT`. The Cloudflare hostnames don't change, because they use the internal ports.
@@ -142,7 +144,7 @@ When this repo changes, open the stack in Portainer and click **Pull and redeplo
 - `abb.py`: built-in AudiobookBay search. It reads the search results, then each book's page for its info hash and trackers (cached in `storytime/abb_hashes.json`).
 - `prowlarr.py`: searches Prowlarr and works out each result's info hash.
 - `torbox.py`: the cached check, adding books, and status.
-- `library.py`: refreshes the WebDAV listing, finds the folder in the mount, then scans and matches in Audiobookshelf.
+- `library.py`: refreshes the WebDAV listing, finds the folder in the mount, links its audio files into `library/Author/Title`, then scans and matches in Audiobookshelf.
 - `jobs.py`: requests (saved in `storytime/jobs.json` under `APPDATA_DIR`), plus the re-add check.
 - `covers.py`: covers and titles from Apple Books, then Open Library.
 - `auth.py`: Google and password sign-in.

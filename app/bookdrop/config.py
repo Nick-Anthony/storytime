@@ -34,8 +34,12 @@ TORBOX_BASE = _env("TORBOX_BASE", "https://api.torbox.app/v1/api").rstrip("/")
 ALLOW_UNCACHED = _flag("ALLOW_UNCACHED", False)
 
 TORBOX_WEBDAV_URL = _env("TORBOX_WEBDAV_URL", "https://webdav.torbox.app").rstrip("/")
-# Where the rclone TorBox mount is visible inside this container (read only).
+# Where the rclone TorBox mount is visible inside this container (read only). Audiobookshelf
+# must see the mount at this same path, because the library links point here.
 TORBOX_MOUNT_DIR = _env("TORBOX_MOUNT_DIR", "/torbox")
+# Audiobookshelf's library: Author/Title folders holding links to the requested books' files
+# on the mount. Only requested books appear, not everything else in the TorBox account.
+LIBRARY_DIR = _env("LIBRARY_DIR", "/library")
 # rclone's remote-control address, used to refresh the mount's folder listing right away.
 RCLONE_RC_URL = _env("RCLONE_RC_URL").rstrip("/")
 # How often to check that every requested book is still on TorBox (and re-add it if not).

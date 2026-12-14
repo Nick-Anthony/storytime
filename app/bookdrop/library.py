@@ -10,7 +10,7 @@ import os
 import httpx
 
 from . import config
-from .titles import group_key
+from .titles import group_key, safe_name
 
 log = logging.getLogger("bookdrop.library")
 
@@ -69,6 +69,61 @@ async def find_in_mount(torrent_name: str) -> str | None:
 
 async def mount_ok() -> bool:
     return await asyncio.to_thread(os.path.isdir, config.TORBOX_MOUNT_DIR)
+
+
+# Files worth showing Audiobookshelf (skips torrent padding files, samples, etc.)
+KEEP_EXT = {
+    ".m4b", ".m4a", ".mp3", ".aac", ".flac", ".ogg", ".opus", ".wma", ".wav", ".mp4",
+    ".jpg", ".jpeg", ".png", ".webp", ".pdf", ".epub", ".cue", ".nfo", ".txt",
+}
+
+
+def _link_book(entry: str, author: str, title: str, rel_path: str | None) -> str:
+    """Mirror one download into LIBRARY_DIR as real folders holding per-file links.
+
+    Audiobookshelf follows links to files but gets confused by links to folders, so
+    folders are recreated for real and only files are linked. Safe to run again: existing
+    correct links are kept, so the book's path (and her listening progress) never changes.
+    Returns the book's path relative to the library, e.g. "Sarah J. Maas/A Court of Thorns and Roses".
+    """
+    src = os.path.join(config.TORBOX_MOUNT_DIR, entry)
+    if not rel_path:
+        rel_path = f"{safe_name(author, 'Unknown Author')}/{safe_name(title, 'Untitled')}"
+    dest = os.path.join(config.LIBRARY_DIR, *rel_path.split("/"))
+
+    pairs: list[tuple[str, str]] = []  # (target on the mount, path inside the book folder)
+    if os.path.isfile(src):
+        pairs.append((src, safe_name(entry, "audiobook")))
+    else:
+        for root, dirs, files in os.walk(src):
+            dirs.sort()
+            for name in sorted(files):
+                if os.path.splitext(name)[1].lower() not in KEEP_EXT:
+                    continue
+                target = os.path.join(root, name)
+                inner = os.path.relpath(target, src).replace(os.sep, "/")
+                pairs.append((target, "/".join(safe_name(p, "file") for p in inner.split("/"))))
+    if not any(os.path.splitext(p)[1].lower() in AUDIO_EXT for _, p in pairs):
+        raise RuntimeError(f"no audio files found in '{entry}'")
+
+    for target, inner in pairs:
+        link = os.path.join(dest, *inner.split("/"))
+        os.makedirs(os.path.dirname(link), exist_ok=True)
+        if os.path.islink(link):
+            if os.readlink(link) == target:
+                continue
+            os.remove(link)
+        elif os.path.exists(link):
+            continue
+        os.symlink(target, link)
+    return rel_path
+
+
+AUDIO_EXT = {".m4b", ".m4a", ".mp3", ".aac", ".flac", ".ogg", ".opus", ".wma", ".wav", ".mp4"}
+
+
+async def link_book(entry: str, author: str, title: str, rel_path: str | None = None) -> str:
+    return await asyncio.to_thread(_link_book, entry, author, title, rel_path)
 
 
 async def scan(client: httpx.AsyncClient) -> None:

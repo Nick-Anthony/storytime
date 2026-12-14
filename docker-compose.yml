@@ -13,6 +13,8 @@
 # storytime:8080 and storytime-abs:80 by name. Never publish Prowlarr through the tunnel.
 #
 # No audiobooks are stored on this server: they stay on TorBox and stream through the mount.
+# Audiobookshelf only sees the books requested through Story Time (folders of links in
+# APPDATA_DIR/library), not the rest of your TorBox account (Stremio, movies, music...).
 # rclone keeps a small read cache (default 5 GB, files dropped after 3 days).
 
 x-torbox-mount: &torbox-mount
@@ -97,6 +99,7 @@ services:
       - ABS_LIBRARY_ID=${ABS_LIBRARY_ID:-}
       - RCLONE_RC_URL=http://storytime-rclone:5572
       - TORBOX_MOUNT_DIR=/torbox
+      - LIBRARY_DIR=/library
       - HEAL_INTERVAL_HOURS=${HEAL_INTERVAL_HOURS:-6}
       - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID:-}
       - GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET:-}
@@ -106,6 +109,7 @@ services:
       - DATA_DIR=/data
     volumes:
       - ${APPDATA_DIR:-/home/nick/storytime}/storytime:/data
+      - ${APPDATA_DIR:-/home/nick/storytime}/library:/library
       - <<: *torbox-mount
         target: /torbox
     expose:
@@ -151,8 +155,11 @@ services:
     environment:
       - TZ=${TZ:-America/New_York}
     volumes:
+      # The library holds only the books that were requested: small folders of links that
+      # point into the TorBox mount, which must be at /torbox here too (same as in storytime).
+      - ${APPDATA_DIR:-/home/nick/storytime}/library:/audiobooks
       - <<: *torbox-mount
-        target: /audiobooks
+        target: /torbox
       - ${APPDATA_DIR:-/home/nick/storytime}/audiobookshelf/config:/config
       - ${APPDATA_DIR:-/home/nick/storytime}/audiobookshelf/metadata:/metadata
     expose:

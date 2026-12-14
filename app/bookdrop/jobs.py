@@ -199,7 +199,8 @@ async def _link(client: httpx.AsyncClient, job: dict) -> None:
         if time.time() - started > MOUNT_WAIT_SECONDS:
             raise RuntimeError(f"'{job['torrent_name']}' never showed up in the TorBox mount")
         await asyncio.sleep(30)
-    _update(job, folder=folder, progress=0.8)
+    lib_path = await library.link_book(folder, job.get("author", ""), job.get("title", ""), job.get("lib_path"))
+    _update(job, folder=folder, lib_path=lib_path, progress=0.8)
 
     if not library.abs_configured():
         log.warning("ABS_TOKEN/ABS_LIBRARY_ID not set: Audiobookshelf will only find it on its next scheduled scan")
@@ -210,9 +211,9 @@ async def _link(client: httpx.AsyncClient, job: dict) -> None:
     while not item:
         await library.scan(client)
         await asyncio.sleep(20)
-        item = await library.find_item(client, folder)
+        item = await library.find_item(client, lib_path)
         if not item and time.time() - started > ABS_WAIT_SECONDS:
-            raise RuntimeError("Audiobookshelf didn't pick it up. Is its library folder the TorBox mount?")
+            raise RuntimeError("Audiobookshelf didn't pick it up. Is its library folder /audiobooks?")
     _update(job, abs_item_id=item["id"], progress=0.9, message="Finding the cover")
     try:
         await library.quick_match(client, item["id"], job.get("title", ""), job.get("author", ""))
@@ -232,12 +233,41 @@ async def _heal_forever() -> None:
         await asyncio.sleep(config.HEAL_INTERVAL_HOURS * 3600)
 
 
+async def relink_all() -> int:
+    """Make sure every finished book has its folder of links in the library.
+
+    Covers books requested before the library folder existed, and books whose links
+    were lost. Same path as before, so Audiobookshelf keeps her progress. Returns how many
+    books got a new library path (ones Audiobookshelf hasn't seen yet)."""
+    count = 0
+    for job in [j for j in _jobs.values() if j["status"] == "done" and j.get("folder")]:
+        entry = await library.find_in_mount(job.get("torrent_name") or job["folder"])
+        if not entry:
+            continue  # not on TorBox right now; heal_once re-adds it
+        try:
+            lib_path = await library.link_book(entry, job.get("author", ""), job.get("title", ""), job.get("lib_path"))
+        except Exception as e:
+            log.warning("couldn't link %s into the library: %s", job.get("title"), e)
+            continue
+        if job.get("lib_path") != lib_path:
+            count += 1
+        if job.get("lib_path") != lib_path or job.get("folder") != entry:
+            job["lib_path"], job["folder"] = lib_path, entry
+            _save()
+    return count
+
+
 async def heal_once() -> int:
     """Re-add finished books that are no longer in the TorBox account. Returns how many."""
     finished = [j for j in _jobs.values() if j["status"] == "done" and j.get("hash")]
     if not finished:
         return 0
     async with httpx.AsyncClient() as client:
+        if await relink_all() and library.abs_configured():
+            try:
+                await library.scan(client)
+            except httpx.HTTPError as e:
+                log.warning("Audiobookshelf scan after linking failed: %s", e)
         present = {str(t.get("hash", "")).lower() for t in await torbox.my_torrents(client)}
         if not present:
             # An empty list is far more likely an API hiccup than every book vanishing.
@@ -254,6 +284,7 @@ async def heal_once() -> int:
         if missing:
             await asyncio.sleep(120)
             await library.refresh_listing(client)
+            await relink_all()
             try:
                 await library.scan(client)
             except httpx.HTTPError as e:
