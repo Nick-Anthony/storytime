@@ -350,6 +350,12 @@ async def delete_job(job_id: str):
     return {"ok": True}
 
 
+@app.get("/privacy")
+async def privacy():
+    # Public (no sign-in): Google's sign-in setup asks for a privacy policy address.
+    return FileResponse(os.path.join(STATIC, "privacy.html"))
+
+
 @app.get("/")
 async def index():
     return FileResponse(os.path.join(STATIC, "index.html"), headers={"Cache-Control": "no-cache"})
