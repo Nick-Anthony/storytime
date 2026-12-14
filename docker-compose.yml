@@ -1,0 +1,158 @@
+# Story Time: audiobook requests for the family.
+#
+# Deploy in Portainer: Stacks > Add stack > Repository, point it at this repo, and set the
+# environment variables listed in .env.example in Portainer's "Environment variables" section.
+#
+#   storytime            -> the request website                       (http://storytime:8080)
+#   storytime-prowlarr   -> searches the indexers                     (port 9696, LAN only)
+#   storytime-flaresolverr -> gets Prowlarr past Cloudflare checks
+#   storytime-rclone     -> mounts your TorBox files (WebDAV), read only
+#   storytime-abs        -> Audiobookshelf; AudioBooth on the iPhone connects here (http://storytime-abs:80)
+#
+# Everything joins the existing "homelab" network, so your Cloudflare tunnel can reach
+# storytime:8080 and storytime-abs:80 by name. Never publish Prowlarr through the tunnel.
+#
+# No audiobooks are stored on this server: they stay on TorBox and stream through the mount.
+# rclone keeps a small read cache (default 5 GB, files dropped after 3 days).
+
+x-torbox-mount: &torbox-mount
+  type: bind
+  source: ${TORBOX_MOUNT_DIR:-/mnt/torbox}
+  read_only: true
+  bind:
+    propagation: rslave
+    create_host_path: true
+
+services:
+  rclone:
+    image: rclone/rclone:latest
+    container_name: storytime-rclone
+    restart: unless-stopped
+    cap_add: [SYS_ADMIN]
+    devices: ["/dev/fuse:/dev/fuse:rwm"]
+    security_opt: ["apparmor:unconfined"]
+    environment:
+      - TORBOX_API_KEY=${TORBOX_API_KEY}
+      - RCLONE_CONFIG_TORBOX_TYPE=webdav
+      - RCLONE_CONFIG_TORBOX_URL=https://webdav.torbox.app
+      - RCLONE_CONFIG_TORBOX_VENDOR=other
+      - RCLONE_CONFIG_TORBOX_USER=torbox   # TorBox accepts "torbox" + your API key
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        export RCLONE_CONFIG_TORBOX_PASS="$$(rclone obscure "$$TORBOX_API_KEY")"
+        exec rclone mount torbox: /mnt/torbox \
+          --read-only --allow-other \
+          --cache-dir /cache \
+          --vfs-cache-mode full \
+          --vfs-cache-max-size ${RCLONE_CACHE_MAX_SIZE:-5G} \
+          --vfs-cache-max-age ${RCLONE_CACHE_MAX_AGE:-72h} \
+          --vfs-read-chunk-size 16M \
+          --dir-cache-time 1m \
+          --rc --rc-addr :5572 --rc-no-auth
+    volumes:
+      - type: bind
+        source: ${TORBOX_MOUNT_DIR:-/mnt/torbox}
+        target: /mnt/torbox
+        bind:
+          propagation: rshared
+          create_host_path: true
+      - ${APPDATA_DIR:-/home/nick/storytime}/rclone-cache:/cache
+    healthcheck:
+      test: ["CMD-SHELL", "grep -q ' /mnt/torbox fuse' /proc/mounts"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+    networks:
+      - homelab
+
+  storytime:
+    build: ./app
+    image: storytime:local
+    container_name: storytime
+    restart: unless-stopped
+    environment:
+      - APP_NAME=${APP_NAME:-Story Time}
+      - PROWLARR_URL=http://storytime-prowlarr:9696
+      - PROWLARR_API_KEY=${PROWLARR_API_KEY:-}
+      - PROWLARR_CATEGORIES=${PROWLARR_CATEGORIES:-3030}
+      - PROWLARR_INDEXER_IDS=${PROWLARR_INDEXER_IDS:-}
+      - TORBOX_API_KEY=${TORBOX_API_KEY}
+      - ALLOW_UNCACHED=${ALLOW_UNCACHED:-false}
+      - ABS_URL=http://storytime-abs:80
+      - ABS_TOKEN=${ABS_TOKEN:-}
+      - ABS_LIBRARY_ID=${ABS_LIBRARY_ID:-}
+      - RCLONE_RC_URL=http://storytime-rclone:5572
+      - TORBOX_MOUNT_DIR=/torbox
+      - HEAL_INTERVAL_HOURS=${HEAL_INTERVAL_HOURS:-6}
+      - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID:-}
+      - GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET:-}
+      - ALLOWED_EMAILS=${ALLOWED_EMAILS:-}
+      - PUBLIC_URL=${PUBLIC_URL:-}
+      - APP_PASSWORD=${APP_PASSWORD:-}
+      - DATA_DIR=/data
+    volumes:
+      - ${APPDATA_DIR:-/home/nick/storytime}/storytime:/data
+      - <<: *torbox-mount
+        target: /torbox
+    expose:
+      - "8080"
+    ports:
+      - "${STORYTIME_PORT:-8080}:8080"
+    depends_on:
+      prowlarr:
+        condition: service_started
+      rclone:
+        condition: service_healthy
+    networks:
+      - homelab
+
+  prowlarr:
+    image: lscr.io/linuxserver/prowlarr:latest
+    container_name: storytime-prowlarr
+    restart: unless-stopped
+    environment:
+      - PUID=${PUID:-1000}
+      - PGID=${PGID:-1000}
+      - TZ=${TZ:-America/New_York}
+    volumes:
+      - ${APPDATA_DIR:-/home/nick/storytime}/prowlarr:/config
+    ports:
+      - "${PROWLARR_PORT:-9696}:9696"
+    networks:
+      - homelab
+
+  flaresolverr:
+    image: ghcr.io/flaresolverr/flaresolverr:latest
+    container_name: storytime-flaresolverr
+    restart: unless-stopped
+    environment:
+      - TZ=${TZ:-America/New_York}
+    networks:
+      - homelab
+
+  audiobookshelf:
+    image: ghcr.io/advplyr/audiobookshelf:latest
+    container_name: storytime-abs
+    restart: unless-stopped
+    environment:
+      - TZ=${TZ:-America/New_York}
+    volumes:
+      - <<: *torbox-mount
+        target: /audiobooks
+      - ${APPDATA_DIR:-/home/nick/storytime}/audiobookshelf/config:/config
+      - ${APPDATA_DIR:-/home/nick/storytime}/audiobookshelf/metadata:/metadata
+    expose:
+      - "80"
+    ports:
+      - "${ABS_PORT:-13378}:80"
+    depends_on:
+      rclone:
+        condition: service_healthy
+    networks:
+      - homelab
+
+networks:
+  homelab:
+    external: true
+    name: homelab

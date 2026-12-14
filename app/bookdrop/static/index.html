@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Story Time</title>
+  <meta name="theme-color" content="#f6f1e9">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icon-180.png">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="top">
+    <h1 id="app-name">Story Time</h1>
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-view="find" role="tab" aria-selected="true">Find a book</button>
+      <button class="tab" data-view="mine" role="tab" aria-selected="false">My books <span id="busy-dot" hidden></span></button>
+    </nav>
+  </header>
+
+  <main>
+    <div id="demo-banner" class="banner" hidden>Demo mode — try searching <b>pride</b> or <b>demo</b>. Nothing is really downloaded.</div>
+
+    <section id="view-login" class="view login" hidden>
+      <p class="big-label">Welcome! Please sign in.</p>
+      <a id="google-btn" class="google" href="/auth/google" hidden>
+        <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9 3.5l6.7-6.7C35.6 2.4 30.2 0 24 0 14.6 0 6.6 5.4 2.6 13.2l7.8 6.1C12.3 13.5 17.6 9.5 24 9.5z"/><path fill="#4285F4" d="M46.1 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.4c-.5 2.9-2.2 5.3-4.6 6.9l7.5 5.8c4.4-4 6.8-10 6.8-17.2z"/><path fill="#FBBC05" d="M10.4 28.7c-.5-1.4-.8-3-.8-4.7s.3-3.2.8-4.7l-7.8-6.1C.9 16.6 0 20.2 0 24s.9 7.4 2.6 10.8l7.8-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.5-5.8c-2.1 1.4-4.8 2.3-8.4 2.3-6.4 0-11.7-4-13.6-9.8l-7.8 6.1C6.6 42.6 14.6 48 24 48z"/></svg>
+        Sign in with Google
+      </a>
+      <form id="login-form" class="search" hidden>
+        <label for="password">Password</label>
+        <input id="password" type="password" autocomplete="current-password" required>
+        <button type="submit" class="primary">Come in</button>
+      </form>
+      <p id="login-error" class="error" hidden></p>
+    </section>
+
+    <section id="view-find" class="view">
+      <form id="search-form" class="search" role="search">
+        <label for="q" class="big-label">What would you like to listen to?</label>
+        <div class="search-row">
+          <input id="q" type="search" placeholder="Book title or author" autocomplete="off" enterkeyhint="search" required>
+          <button type="submit" class="primary">Search</button>
+        </div>
+      </form>
+      <p id="status" class="status" aria-live="polite"></p>
+      <div id="results" class="grid"></div>
+      <details id="other-wrap" hidden>
+        <summary>Not ready right away (<span id="other-count"></span>)</summary>
+        <p class="hint">These can take hours, and sometimes never finish.</p>
+        <div id="other" class="grid"></div>
+      </details>
+    </section>
+
+    <section id="view-mine" class="view" hidden>
+      <p class="hint big">Books you ask for show up in the <b>AudioBooth</b> app when they say “Ready”.</p>
+      <ul id="jobs" class="jobs"></ul>
+      <p id="jobs-empty" class="status">Nothing yet. Find a book to get started.</p>
+      <p id="whoami" class="hint whoami" hidden><span></span> · <button id="sign-out" class="link">Sign out</button></p>
+    </section>
+  </main>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+
+  <template id="card-tpl">
+    <article class="card">
+      <div class="cover"><img alt="" loading="lazy"><span class="cover-fallback"></span></div>
+      <div class="card-body">
+        <h2 class="title"></h2>
+        <p class="author"></p>
+        <p class="badges"></p>
+        <button class="primary get">Get this book</button>
+        <details class="versions" hidden>
+          <summary>Other versions</summary>
+          <ul></ul>
+        </details>
+      </div>
+    </article>
+  </template>
+
+  <script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,57 @@
+"""All settings come from environment variables (see .env.example)."""
+import os
+
+
+def _env(name: str, default: str = "") -> str:
+    value = os.getenv(name)
+    return value.strip() if value and value.strip() else default
+
+
+def _flag(name: str, default: bool = False) -> bool:
+    return _env(name, "true" if default else "false").lower() in ("1", "true", "yes", "on")
+
+
+APP_NAME = _env("APP_NAME", "Story Time")
+
+PROWLARR_URL = _env("PROWLARR_URL").rstrip("/")
+PROWLARR_API_KEY = _env("PROWLARR_API_KEY")
+# 3030 = Audio/Audiobook. Comma separated. Leave empty to search every category.
+PROWLARR_CATEGORIES = [c for c in _env("PROWLARR_CATEGORIES", "3030").split(",") if c.strip()]
+# Optional: only search these Prowlarr indexer ids (comma separated).
+PROWLARR_INDEXER_IDS = [i for i in _env("PROWLARR_INDEXER_IDS").split(",") if i.strip()]
+
+TORBOX_API_KEY = _env("TORBOX_API_KEY")
+TORBOX_BASE = _env("TORBOX_BASE", "https://api.torbox.app/v1/api").rstrip("/")
+
+# Show books that are NOT cached on TorBox too (they take longer and may never finish).
+ALLOW_UNCACHED = _flag("ALLOW_UNCACHED", False)
+
+TORBOX_WEBDAV_URL = _env("TORBOX_WEBDAV_URL", "https://webdav.torbox.app").rstrip("/")
+# Where the rclone TorBox mount is visible inside this container (read only).
+TORBOX_MOUNT_DIR = _env("TORBOX_MOUNT_DIR", "/torbox")
+# rclone's remote-control address, used to refresh the mount's folder listing right away.
+RCLONE_RC_URL = _env("RCLONE_RC_URL").rstrip("/")
+# How often to check that every requested book is still on TorBox (and re-add it if not).
+HEAL_INTERVAL_HOURS = float(_env("HEAL_INTERVAL_HOURS", "6"))
+
+DATA_DIR = _env("DATA_DIR", "/data")
+
+# Audiobookshelf: scanned after each new book, then the book is matched for cover/title/author.
+# Its library folder must be the root of the TorBox mount.
+ABS_URL = _env("ABS_URL").rstrip("/")
+ABS_TOKEN = _env("ABS_TOKEN")
+ABS_LIBRARY_ID = _env("ABS_LIBRARY_ID")
+
+# Sign-in. Google wins if both are set; with neither, the site is open.
+APP_PASSWORD = _env("APP_PASSWORD")
+GOOGLE_CLIENT_ID = _env("GOOGLE_CLIENT_ID")
+GOOGLE_CLIENT_SECRET = _env("GOOGLE_CLIENT_SECRET")
+# Only these Google accounts may sign in (comma separated).
+ALLOWED_EMAILS = {e.strip().lower() for e in _env("ALLOWED_EMAILS").split(",") if e.strip()}
+# The address people type to reach the site, e.g. https://books.example.com (no trailing slash).
+PUBLIC_URL = _env("PUBLIC_URL").rstrip("/")
+
+AUTH_MODE = "google" if GOOGLE_CLIENT_ID else "password" if APP_PASSWORD else "none"
+
+# Demo mode: fake search results and downloads, for trying the UI without Prowlarr/TorBox.
+DEMO = _flag("DEMO_MODE", False) or not (PROWLARR_URL and PROWLARR_API_KEY and TORBOX_API_KEY)

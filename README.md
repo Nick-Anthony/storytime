@@ -1,0 +1,138 @@
+# Story Time
+
+A simple audiobook request site for the family. **No audiobooks are stored on your server.** They stay on TorBox and stream through a read-only mount.
+
+1. She searches for a title or author on the Story Time site.
+2. Prowlarr searches your indexers, then TorBox is asked which results are already cached. **By default only cached books are shown**, so whatever she picks is ready in minutes.
+3. Each result gets a cover image and a clean title and author, from Apple Books (or Open Library if Apple has no match).
+4. When she taps **Get this book**, the book is added to your TorBox account. TorBox's WebDAV is mounted by rclone, so the book shows up as a folder.
+5. Audiobookshelf reads its library from that folder. Story Time triggers a scan, then a quick match against Audible for the cover, title, author and narrator.
+6. The book shows up in **AudioBooth** on her iPhone. She can stream it or download it for offline listening, and her place is saved on the server.
+
+```
+iPhone ─ Safari ─► Cloudflare ─► storytime:8080 ─► storytime-prowlarr ─► indexers (via flaresolverr)
+                                      ├─► TorBox API: cached check, add to account
+                                      └─► rescan + match in Audiobookshelf
+
+TorBox WebDAV ─► storytime-rclone mount /mnt/torbox (read-only, 5 GB / 3-day cache) ─► storytime-abs
+iPhone ─ AudioBooth ─► Cloudflare ─► storytime-abs:80 ◄───────────────────────────────────┘
+```
+
+**Every few hours (6 by default), Story Time checks that every book she has requested is still in your TorBox account.** If TorBox has dropped one, Story Time adds it back. The same torrent comes back under the same folder name, so Audiobookshelf keeps her listening position.
+
+## What you need
+
+- A Linux Docker host running Portainer. The rclone mount uses FUSE, so Docker Desktop on Windows or macOS won't work.
+- The external Docker network **`homelab`**, which your Cloudflare tunnel (`cloudflared`) is also on. Every container in this stack joins it.
+- A TorBox plan that includes WebDAV. In TorBox's integration settings, make sure **WebDAV flatten is off**, so each download stays in its own folder.
+
+## Deploy in Portainer
+
+1. **Add the stack:** Portainer → **Stacks → Add stack → Repository**.
+   - Name: `storytime`.
+   - Repository URL: `https://github.com/Nick-Anthony/storytime`.
+   - The repo is private, so turn on **Authentication**. Use your GitHub username, and as the password a [fine-grained personal access token](https://github.com/settings/personal-access-tokens/new) with read-only *Contents* access to this repo.
+   - Compose path: `docker-compose.yml`.
+2. **Environment variables:** click **Advanced mode** and paste the contents of [`.env.example`](.env.example). For the first deploy, only `TORBOX_API_KEY` must be filled in. Check `APPDATA_DIR`, which defaults to `/home/nick/storytime`.
+3. Click **Deploy the stack**. Portainer builds the Story Time image from the repo and starts everything. The site opens in **demo mode** at `http://<minilab>:8080` until Prowlarr is set up.
+4. **Check the TorBox mount:** run `ls /mnt/torbox` on the host. You should see your TorBox downloads. If not, check the `storytime-rclone` container logs.
+
+## Set up Prowlarr (`http://<minilab>:9696`)
+
+1. Settings → Indexers → add a **FlareSolverr** proxy with host `http://storytime-flaresolverr:8191` and tag `flare`.
+2. Indexers → Add Indexer → add AudiobookBay and any other audiobook sources. Give the tag `flare` to any that sit behind Cloudflare.
+3. To check it works, search something in Prowlarr's own Search page with the category set to *Audio/Audiobook*.
+4. Settings → General → copy the **API key**.
+
+## Set up Audiobookshelf (`http://<minilab>:13378`)
+
+1. Create the admin account.
+2. Add a Library of type **Books** with the folder **`/audiobooks`**. That's the TorBox mount, read-only.
+3. In the library's settings, turn **off** the folder watcher. Changes on a network mount aren't detected anyway; Story Time triggers scans itself.
+4. Settings → Users → create a **non-admin user for your mom**, so her listening progress is her own.
+5. Copy your admin user's **API token**, and the **library id**: the long id in the address bar after `/library/` when the library is open.
+
+## Finish the settings
+
+In Portainer, open the stack. Under **Environment variables**, fill in `PROWLARR_API_KEY`, `ABS_TOKEN` and `ABS_LIBRARY_ID`, then click **Update the stack**. The demo banner disappears.
+
+## Cloudflare tunnel
+
+In Cloudflare Zero Trust → **Networks → Tunnels** → your tunnel → **Public hostnames**, add:
+
+| Hostname | Service | Used by |
+|---|---|---|
+| `books.yourdomain.com` | `http://storytime:8080` | the request site, in Safari |
+| `listen.yourdomain.com` | `http://storytime-abs:80` | AudioBooth |
+
+`cloudflared` reaches these by container name because it's on the same `homelab` network. **Never add Prowlarr** to the tunnel. Then set `PUBLIC_URL=https://books.yourdomain.com` in the stack's environment variables.
+
+## Google sign-in
+
+Only the Google accounts listed in `ALLOWED_EMAILS` can get in. Removing someone from that list signs them out on their next visit.
+
+1. Go to https://console.cloud.google.com, create a project, and open **APIs & Services → OAuth consent screen**:
+   - User type: **External**. Fill in the app name and your email.
+   - Under *Audience*, either publish the app, or leave it in testing and add each allowed email as a test user.
+   - Scopes: the default `openid`, `email` and `profile` are enough. Google doesn't need to verify the app for these.
+2. **Credentials → Create credentials → OAuth client ID → Web application.**
+   - Authorized redirect URI: `https://books.yourdomain.com/auth/google/callback`. This must be your `PUBLIC_URL` followed by `/auth/google/callback`.
+3. In the stack's environment variables, set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `ALLOWED_EMAILS` (for example `mom@gmail.com,you@gmail.com`). Then update the stack.
+
+She taps **Sign in with Google** once on her phone, and stays signed in for a year.
+
+Audiobookshelf has its own Google login too, if you want her to use the same account in AudioBooth. In its web UI, go to **Settings → Authentication → OpenID Connect**, with issuer `https://accounts.google.com`. That page lists the redirect URIs it needs; add them to the same Google client.
+
+## Her phone
+
+- **Listening:** install **AudioBooth** from the App Store (free, iOS 17 or later). Add the server `https://listen.yourdomain.com` and sign in as her Audiobookshelf user. Her books appear with their covers. She can stream them or download them for offline listening, it saves her place, and it works with CarPlay.
+- **Requesting:** open `https://books.yourdomain.com` in Safari, then tap Share → **Add to Home Screen**. It then opens like an app.
+
+## Updating
+
+When this repo changes, open the stack in Portainer and click **Pull and redeploy**. If a code change doesn't show up, delete the `storytime:local` image under **Images**, then redeploy so it's rebuilt. You can also turn on Portainer's **GitOps updates** to redeploy automatically when the repo changes.
+
+## Settings
+
+| Variable | What it does |
+|---|---|
+| `TORBOX_API_KEY` | **Required.** Used for the cached check, adding books, and the WebDAV mount |
+| `PROWLARR_API_KEY` | **Required** for real searches (demo mode until it's set) |
+| `ABS_TOKEN`, `ABS_LIBRARY_ID` | **Required** for books to appear quickly and get matched |
+| `APPDATA_DIR` | Settings and databases for all the containers (default `/home/nick/storytime`) |
+| `TORBOX_MOUNT_DIR` | Mount point on the host (default `/mnt/torbox`) |
+| `PUBLIC_URL` | The site's Cloudflare address, used for Google sign-in |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `ALLOWED_EMAILS` | Google sign-in |
+| `APP_PASSWORD` | A shared password instead of Google |
+| `APP_NAME` | Title shown on the site |
+| `PROWLARR_CATEGORIES` | Default `3030` (audiobooks). Clear it to search all categories |
+| `PROWLARR_INDEXER_IDS` | Only search these indexers |
+| `ALLOW_UNCACHED` | `true` also lists books that aren't cached, under "Not ready right away" |
+| `RCLONE_CACHE_MAX_SIZE` / `RCLONE_CACHE_MAX_AGE` | Read cache limits (default `5G` / `72h`) |
+| `HEAL_INTERVAL_HOURS` | How often to check books are still on TorBox (default `6`) |
+| `STORYTIME_PORT`, `PROWLARR_PORT`, `ABS_PORT` | LAN ports (defaults `8080`, `9696`, `13378`) |
+
+## Things to know
+
+- **Your whole TorBox account shows up in the mount.** Audiobookshelf ignores videos, but if you also use TorBox for music, those albums may appear as "books". A separate TorBox account for audiobooks avoids that.
+- **Deleting a book from TorBox's dashboard** (or through the read-only mount) removes it. The re-add check will bring it back if it's still in her request list.
+- **If the rclone container restarts,** restart `storytime-abs` and `storytime` too, so they see the fresh mount.
+- **Port clashes:** if you already run something on 8080, 9696 or 13378, change `STORYTIME_PORT`, `PROWLARR_PORT` or `ABS_PORT`. The Cloudflare hostnames don't change, because they use the internal ports.
+
+## Troubleshooting
+
+- **The stack won't start, or `storytime-rclone` stays unhealthy:** `TORBOX_API_KEY` is missing or wrong, or WebDAV isn't on your TorBox plan. Check the `storytime-rclone` logs.
+- **"Couldn't find that one" for everything:** search in Prowlarr itself. If it finds nothing there either, the indexer is broken, or needs the FlareSolverr tag.
+- **Results found but nothing "Ready now":** nothing is cached on TorBox for that title. Set `ALLOW_UNCACHED=true` to allow slow downloads.
+- **Stuck on "Adding it to your library":** run `ls /mnt/torbox` on the host. TorBox's WebDAV can take up to 15 minutes to list a new download.
+- **"Audiobookshelf didn't pick it up":** the library folder must be `/audiobooks`, and `ABS_TOKEN` must be an admin user's token.
+
+## Code
+
+- `app/bookdrop/main.py`: the API and the page. `static/` holds the web page itself.
+- `prowlarr.py`: searches Prowlarr and works out each result's info hash.
+- `torbox.py`: the cached check, adding books, and status.
+- `library.py`: refreshes the WebDAV listing, finds the folder in the mount, then scans and matches in Audiobookshelf.
+- `jobs.py`: requests (saved in `storytime/jobs.json` under `APPDATA_DIR`), plus the re-add check.
+- `covers.py`: covers and titles from Apple Books, then Open Library.
+- `auth.py`: Google and password sign-in.
