@@ -44,16 +44,18 @@ services:
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
-        # A previous run that didn't unmount cleanly leaves a dead mount behind, which
-        # stops rclone from mounting again. Clear any FUSE mount left at /mnt/torbox.
+        # TorBox is mounted at /mnt/torbox/live, never at /mnt/torbox itself: a dead mount left
+        # by a crash or redeploy then can't stop Docker from starting the other containers.
+        # Clear any dead mount a previous run left behind, then mount fresh.
         n=0
-        while grep -q ' /mnt/torbox fuse' /proc/mounts && [ $$n -lt 5 ]; do
-          echo "clearing leftover mount at /mnt/torbox"
-          fusermount3 -uz /mnt/torbox 2>/dev/null || fusermount -uz /mnt/torbox 2>/dev/null || umount -l /mnt/torbox
+        while grep -q ' /mnt/torbox/live fuse' /proc/mounts && [ $$n -lt 5 ]; do
+          echo "clearing leftover mount at /mnt/torbox/live"
+          fusermount3 -uz /mnt/torbox/live 2>/dev/null || fusermount -uz /mnt/torbox/live 2>/dev/null || umount -l /mnt/torbox/live
           n=$$((n + 1))
         done
+        mkdir -p /mnt/torbox/live
         export RCLONE_CONFIG_TORBOX_PASS="$$(rclone obscure "$$TORBOX_API_KEY")"
-        exec rclone mount torbox: /mnt/torbox \
+        exec rclone mount torbox: /mnt/torbox/live \
           --read-only --allow-other --allow-non-empty \
           --cache-dir /cache \
           --vfs-cache-mode full \
@@ -71,7 +73,7 @@ services:
           create_host_path: true
       - ${APPDATA_DIR:-/home/nick/storytime}/rclone-cache:/cache
     healthcheck:
-      test: ["CMD-SHELL", "grep -q ' /mnt/torbox fuse' /proc/mounts"]
+      test: ["CMD-SHELL", "grep -q ' /mnt/torbox/live fuse' /proc/mounts"]
       interval: 15s
       timeout: 5s
       retries: 20
@@ -98,7 +100,7 @@ services:
       - ABS_TOKEN=${ABS_TOKEN:-}
       - ABS_LIBRARY_ID=${ABS_LIBRARY_ID:-}
       - RCLONE_RC_URL=http://storytime-rclone:5572
-      - TORBOX_MOUNT_DIR=/torbox
+      - TORBOX_MOUNT_DIR=/torbox/live
       - LIBRARY_DIR=/library
       - HEAL_INTERVAL_HOURS=${HEAL_INTERVAL_HOURS:-6}
       - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID:-}
@@ -156,7 +158,7 @@ services:
       - TZ=${TZ:-America/New_York}
     volumes:
       # The library holds only the books that were requested: small folders of links that
-      # point into the TorBox mount, which must be at /torbox here too (same as in storytime).
+      # point into the TorBox mount (/torbox/live), so it must be at /torbox here too, same as in storytime.
       - ${APPDATA_DIR:-/home/nick/storytime}/library:/audiobooks
       - <<: *torbox-mount
         target: /torbox

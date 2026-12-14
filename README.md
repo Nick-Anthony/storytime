@@ -36,7 +36,7 @@ iPhone ─ AudioBooth ─► Cloudflare ─► storytime-abs:80 ◄────�
    - Compose path: `docker-compose.yml`.
 2. **Environment variables:** click **Advanced mode** and paste the contents of [`.env.example`](.env.example). For the first deploy, only `TORBOX_API_KEY` must be filled in. That's enough for real searches, because AudiobookBay is built in. Check `APPDATA_DIR`, which defaults to `/home/nick/storytime`.
 3. Click **Deploy the stack**. Portainer builds the Story Time image from the repo and starts everything. The site opens at `http://<minilab>:8080` (in demo mode until `TORBOX_API_KEY` is set).
-4. **Check the TorBox mount:** run `ls /mnt/torbox` on the host. You should see your TorBox downloads. If not, check the `storytime-rclone` container logs.
+4. **Check the TorBox mount:** run `ls /mnt/torbox/live` on the host. You should see your TorBox downloads. If not, check the `storytime-rclone` container logs.
 
 ## Set up Prowlarr (`http://<minilab>:9696`), optional
 
@@ -125,7 +125,8 @@ When this repo changes, open the stack in Portainer and click **Pull and redeplo
 - **Your whole TorBox account shows up in the mount, but not in Audiobookshelf.** Audiobookshelf reads `/audiobooks`, which only holds links to the books requested through Story Time. Using the same TorBox account for Stremio is fine.
 - **Don't point an Audiobookshelf library at `/torbox`.** That's the raw mount, with everything in your TorBox account.
 - **Deleting a book from TorBox's dashboard** (or through the read-only mount) removes it. The re-add check will bring it back if it's still in her request list.
-- **If the rclone container restarts,** restart `storytime-abs` and `storytime` too, so they see the fresh mount.
+- **If the rclone container restarts,** the others pick up the fresh mount by themselves. If a book won't play, restart `storytime-abs`.
+- **"transport endpoint is not connected" on deploy** (older versions of this stack): run `sudo umount -l /mnt/torbox` on the host, then deploy again.
 - **Port clashes:** if you already run something on 8080, 9696 or 13378, change `STORYTIME_PORT`, `PROWLARR_PORT` or `ABS_PORT`. The Cloudflare hostnames don't change, because they use the internal ports.
 
 ## Troubleshooting

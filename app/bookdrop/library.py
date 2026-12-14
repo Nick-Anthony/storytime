@@ -68,7 +68,8 @@ async def find_in_mount(torrent_name: str) -> str | None:
 
 
 async def mount_ok() -> bool:
-    return await asyncio.to_thread(os.path.isdir, config.TORBOX_MOUNT_DIR)
+    # The mount point is an empty folder until rclone mounts TorBox on it.
+    return await asyncio.to_thread(os.path.ismount, config.TORBOX_MOUNT_DIR)
 
 
 # Files worth showing Audiobookshelf (skips torrent padding files, samples, etc.)
