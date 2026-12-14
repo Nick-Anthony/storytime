@@ -5,6 +5,7 @@ we turn into a magnet link. Hashes never change, so they are cached on disk per 
 """
 import asyncio
 import hashlib
+import time
 import json
 import logging
 import os
@@ -98,10 +99,24 @@ def magnet(info_hash: str, title: str, trackers: list[str]) -> str:
     return "&".join(parts)
 
 
+# Be gentle: short timeouts, few requests at once, search results reused for an hour, and after
+# the site stops answering, leave it alone for a while instead of making every search wait.
+TIMEOUT = httpx.Timeout(20, connect=8)
+DETAIL_CONCURRENCY = 2
+SEARCH_CACHE_SECONDS = 3600
+BACKOFF_SECONDS = 15 * 60
+_search_cache: dict[str, tuple[float, list[dict]]] = {}
+_down_until = 0.0
+
+
+class Unavailable(Exception):
+    pass
+
+
 async def _details(client: httpx.AsyncClient, url: str) -> dict | None:
     if url in _cache:
         return _cache[url]
-    r = await client.get(url, headers=HEADERS, timeout=30, follow_redirects=True)
+    r = await client.get(url, headers=HEADERS, timeout=TIMEOUT, follow_redirects=True)
     r.raise_for_status()
     info = parse_details(r.text)
     if info:
@@ -112,22 +127,37 @@ async def _details(client: httpx.AsyncClient, url: str) -> dict | None:
 
 
 async def search(client: httpx.AsyncClient, query: str) -> list[dict]:
+    global _down_until
+    key = " ".join(query.lower().split())
+    hit = _search_cache.get(key)
+    if hit and time.time() - hit[0] < SEARCH_CACHE_SECONDS:
+        return [dict(r) for r in hit[1]]
+    if time.time() < _down_until:
+        mins = round((_down_until - time.time()) / 60)
+        raise Unavailable(f"not answering earlier; trying again in about {mins} min")
     base = config.ABB_URL
     posts: list[dict] = []
-    for page in range(1, config.ABB_PAGES + 1):
-        path = "/" if page == 1 else f"/page/{page}/"
-        r = await client.get(f"{base}{path}?s={quote_plus(query.lower())}",
-                             headers=HEADERS, timeout=30, follow_redirects=True)
-        if r.status_code == 404 and page > 1:
-            break
-        r.raise_for_status()
-        posts += parse_search(r.text, base)
-        has_next = f"/page/{page + 1}/" in r.text
-        if not has_next or len(posts) >= config.ABB_MAX_RESULTS:
-            break
+    try:
+        for page in range(1, config.ABB_PAGES + 1):
+            path = "/" if page == 1 else f"/page/{page}/"
+            r = await client.get(f"{base}{path}?s={quote_plus(key)}",
+                                 headers=HEADERS, timeout=TIMEOUT, follow_redirects=True)
+            if r.status_code == 404 and page > 1:
+                break
+            if r.status_code in (403, 429) or r.status_code >= 500:
+                raise Unavailable(f"answered HTTP {r.status_code}")
+            r.raise_for_status()
+            posts += parse_search(r.text, base)
+            has_next = f"/page/{page + 1}/" in r.text
+            if not has_next or len(posts) >= config.ABB_MAX_RESULTS:
+                break
+    except (httpx.TimeoutException, httpx.NetworkError, Unavailable) as e:
+        _down_until = time.time() + BACKOFF_SECONDS
+        why = str(e) if isinstance(e, Unavailable) else f"{type(e).__name__}: {e}".rstrip(": ")
+        raise Unavailable(f"not answering ({why}); skipping it for {BACKOFF_SECONDS // 60} min")
     posts = posts[:config.ABB_MAX_RESULTS]
 
-    sem = asyncio.Semaphore(4)
+    sem = asyncio.Semaphore(DETAIL_CONCURRENCY)
 
     async def one(post: dict) -> dict | None:
         async with sem:
@@ -151,5 +181,8 @@ async def search(client: httpx.AsyncClient, query: str) -> list[dict]:
             "cover": post["cover"],
         }
 
-    results = await asyncio.gather(*(one(p) for p in posts))
-    return [r for r in results if r]
+    results = [r for r in await asyncio.gather(*(one(p) for p in posts)) if r]
+    _search_cache[key] = (time.time(), results)
+    if len(_search_cache) > 300:
+        _search_cache.pop(next(iter(_search_cache)))
+    return [dict(r) for r in results]

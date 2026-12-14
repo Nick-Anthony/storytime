@@ -17,6 +17,8 @@ from . import abb, auth, backup, config, covers, demo, health, jobs, library, no
 from .titles import audio_format, clean, group_key, overlap
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+# httpx logs every request's full address, and some carry API keys (Prowlarr download links). Keep them out.
+logging.getLogger("httpx").setLevel(logging.WARNING)
 log = logging.getLogger("bookdrop")
 
 STATIC = os.path.join(os.path.dirname(__file__), "static")
@@ -120,7 +122,7 @@ async def _search_sources(q: str) -> list[dict]:
     for name, result in zip(names, await asyncio.gather(*tasks, return_exceptions=True)):
         if isinstance(result, Exception):
             failures += 1
-            log.error("%s search failed: %s", name, result)
+            log.error("%s search failed: %s", name, str(result) or type(result).__name__)
         else:
             log.info("%s: %d results for %r", name, len(result), q)
             releases += result
