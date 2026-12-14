@@ -59,6 +59,15 @@ def _sig(raw: str) -> str:
     return hmac.new(_key, raw.encode(), hashlib.sha256).hexdigest()
 
 
+def link_token(purpose: str) -> str:
+    """A token for a link that works without signing in, e.g. the one in a request alert."""
+    return _sig("link:" + purpose)[:32]
+
+
+def check_link_token(purpose: str, token: str) -> bool:
+    return bool(token) and hmac.compare_digest(token, link_token(purpose))
+
+
 def _sign(data: dict) -> str:
     raw = _b64(json.dumps(data, separators=(",", ":")).encode())
     return f"{raw}.{_sig(raw)}"

@@ -103,6 +103,12 @@ services:
       - TORBOX_MOUNT_DIR=/torbox/live
       - LIBRARY_DIR=/library
       - HEAL_INTERVAL_HOURS=${HEAL_INTERVAL_HOURS:-6}
+      - NTFY_URL=${NTFY_URL:-https://ntfy.sh}
+      - NTFY_TOPIC=${NTFY_TOPIC:-}
+      - NTFY_TOKEN=${NTFY_TOKEN:-}
+      - BACKUP_KEEP=${BACKUP_KEEP:-14}
+      - BACKUP_HOUR=${BACKUP_HOUR:-3}
+      - TZ=${TZ:-America/New_York}
       - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID:-}
       - GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET:-}
       - ALLOWED_EMAILS=${ALLOWED_EMAILS:-}
@@ -112,6 +118,9 @@ services:
     volumes:
       - ${APPDATA_DIR:-/home/nick/storytime}/storytime:/data
       - ${APPDATA_DIR:-/home/nick/storytime}/library:/library
+      # Nightly backups: reads the whole app-data folder, writes archives to BACKUP_DIR.
+      - ${APPDATA_DIR:-/home/nick/storytime}:/appdata
+      - ${BACKUP_DIR:-/home/nick/storytime-backups}:/backups
       - <<: *torbox-mount
         target: /torbox
     expose:

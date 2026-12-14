@@ -132,6 +132,8 @@ input:focus { outline: none; border-color: var(--accent); }
 .job p { margin: 0; color: var(--muted); }
 .job.done p.msg { color: var(--accent); font-weight: 700; }
 .job.error p.msg { color: var(--warn); }
+.job.wished p.msg { color: var(--accent); }
+.job.unavailable { opacity: .75; }
 .bar { height: 8px; background: var(--line); border-radius: 99px; overflow: hidden; margin-top: 8px; }
 .bar span { display: block; height: 100%; background: var(--accent); transition: width .6s; }
 .job .remove { border: 0; background: none; color: var(--muted); font-size: 1.4rem; cursor: pointer; padding: 8px; }

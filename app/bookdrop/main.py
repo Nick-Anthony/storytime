@@ -1,5 +1,6 @@
 """Web server: the page, search, covers, requests."""
 import asyncio
+import html
 import logging
 import os
 import secrets
@@ -8,11 +9,11 @@ from contextlib import asynccontextmanager
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import abb, auth, config, covers, demo, jobs, library, prowlarr, suggest, torbox
+from . import abb, auth, backup, config, covers, demo, health, jobs, library, notify, prowlarr, suggest, torbox
 from .titles import audio_format, clean, group_key, overlap
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -51,6 +52,13 @@ async def lifespan(_app: FastAPI):
     jobs.load()
     http = httpx.AsyncClient(headers={"User-Agent": "bookdrop-homelab/1.0"})
     jobs.start_background()
+    _tasks = []
+    if not config.DEMO:
+        _tasks.append(asyncio.create_task(health.run_forever()))
+    if backup.enabled():
+        _tasks.append(asyncio.create_task(backup.run_forever()))
+    if not notify.enabled():
+        log.warning("NTFY_TOPIC not set: no alerts for problems or book requests (they're only logged)")
     if config.DEMO:
         log.warning("DEMO MODE: Prowlarr/TorBox not configured, showing sample books")
     else:
@@ -59,6 +67,8 @@ async def lifespan(_app: FastAPI):
         if not library.abs_configured():
             log.warning("ABS_TOKEN / ABS_LIBRARY_ID not set: new books wait for Audiobookshelf's own scans")
     yield
+    for t in _tasks:
+        t.cancel()
     await http.aclose()
 
 
@@ -201,7 +211,7 @@ async def _run_search(q: str) -> dict:
     other.sort(key=order, reverse=True)
     return {
         "ready": ready[:40],
-        "other": other[:20] if config.ALLOW_UNCACHED else [],
+        "other": other[:10],
         "other_count": len(other),
     }
 
@@ -219,14 +229,14 @@ class GetBook(BaseModel):
 
 
 @app.post("/api/get")
-async def get_book(body: GetBook):
+async def get_book(body: GetBook, request: Request):
     rel = _releases.get(body.release_id)
     if not rel:
         raise HTTPException(410, "That search is too old. Please search again.")
-    if not rel.get("cached") and not config.ALLOW_UNCACHED:
-        raise HTTPException(400, "That one isn't ready to download.")
+    # Not cached on TorBox: put it on the wishlist and alert you, unless uncached downloads are allowed.
+    wish = not rel.get("cached") and not config.ALLOW_UNCACHED
     existing = jobs.find_by_hash(rel.get("hash"))
-    if existing:  # asked before: just show it in "My books" again
+    if existing and existing["status"] != jobs.UNAVAILABLE:  # asked before: show it in "My books" again
         jobs.unhide(existing)
         return jobs.public(existing)
 
@@ -245,8 +255,87 @@ async def get_book(body: GetBook):
     if not title:
         m = await covers.lookup(http, rel["title"])
         title, author, cover = m.get("title") or clean(rel["title"]), m.get("author", ""), m.get("cover", "")
-    job = jobs.create(release=rel, title=title, author=author, cover=cover, torrent=torrent)
+    user = auth.current_user(request) or {}
+    who = user.get("name") or user.get("email") or ""
+    job = jobs.create(release=rel, title=title, author=author, cover=cover, torrent=torrent,
+                      wish=wish, requested_by=who)
     return jobs.public(job)
+
+
+# ---------- the page behind the link in a book-request alert (no sign-in; the link is signed) ----------
+
+def _wish_or_404(job_id: str, t: str) -> dict:
+    job = jobs.get(job_id)
+    if not job or not auth.check_link_token("wish:" + job_id, t):
+        raise HTTPException(404, "This link isn't valid.")
+    return job
+
+
+_HOOK_STYLE = """
+body{font:18px/1.45 system-ui,sans-serif;margin:0;padding:24px;background:#f6f1e9;color:#2b2420}
+main{max-width:520px;margin:auto} img{width:140px;border-radius:12px;float:right;margin:0 0 12px 12px}
+.muted{color:#6d625a} .state{font-weight:700;margin:18px 0}
+button{font:inherit;font-weight:700;border:0;border-radius:12px;padding:14px 18px;margin:6px 8px 0 0;cursor:pointer}
+.yes{background:#2f6b4f;color:#fff} .no{background:#e4dbcf;color:#2b2420}
+code{font-size:13px;word-break:break-all;display:block;background:#fffdf9;padding:10px;border-radius:8px;margin-top:6px}
+"""
+
+
+@app.get("/hook/wish/{job_id}", response_class=HTMLResponse)
+async def wish_page(job_id: str, t: str = ""):
+    job = _wish_or_404(job_id, t)
+    e = html.escape
+    facts = " · ".join(x for x in ((job.get("format") or "").upper(),
+                                   jobs._size(job["size"]) if job.get("size") else "",
+                                   f"{job['seeders']} seeders" if job.get("seeders") else "",
+                                   job.get("indexer") or "") if x)
+    state = {
+        jobs.WISHED: "Waiting for you.",
+        jobs.UNAVAILABLE: "You marked this as not available.",
+        "done": "Done: it's in the library.",
+        "error": f"Failed: {job.get('message', '')}",
+    }.get(job["status"], f"Adding it: {job.get('message', '')} ({round((job.get('progress') or 0) * 100)}%)")
+    buttons = ""
+    if job["status"] == jobs.WISHED:
+        q = f"?t={e(t)}"
+        buttons = (f'<form method="post" action="/hook/wish/{e(job_id)}/add{q}" style="display:inline">'
+                   f'<button class="yes">Add to TorBox</button></form>'
+                   f'<form method="post" action="/hook/wish/{e(job_id)}/decline{q}" style="display:inline">'
+                   f'<button class="no">Not available</button></form>'
+                   f'<p class="muted">Adding starts a real download on TorBox; it can take hours or days, '
+                   "and it shows up in the library by itself when it’s done.</p>")
+    magnet = job.get("magnet") or (torbox.magnet_for(job["hash"]) if job.get("hash") else "")
+    cover_html = f'<img src="{e(job.get("cover") or "")}" alt="">' if job.get("cover") else ""
+    magnet_html = (f'<p class="muted" style="clear:both">Magnet (to add it by hand):<code>{e(magnet)}</code></p>'
+                   if magnet else "")
+    title, author = e(job["title"]), e(job.get("author") or "")
+    who, release = e(job.get("requested_by") or "someone"), e(job.get("release_title") or "")
+    return f"""<!doctype html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Request: {title}</title>
+<style>{_HOOK_STYLE}</style></head><body><main>
+{cover_html}
+<h1>{title}</h1>
+<p class="muted">{author}</p>
+<p>Asked for by {who}. {e(facts)}</p>
+<p class="muted">Release: {release}</p>
+<p class="state">{e(state)}</p>
+{buttons}
+{magnet_html}
+</main></body></html>"""
+
+
+@app.post("/hook/wish/{job_id}/add")
+async def wish_add(job_id: str, t: str = ""):
+    job = _wish_or_404(job_id, t)
+    jobs.approve(job)
+    return RedirectResponse(f"/hook/wish/{job_id}?t={t}", status_code=303)
+
+
+@app.post("/hook/wish/{job_id}/decline")
+async def wish_decline(job_id: str, t: str = ""):
+    job = _wish_or_404(job_id, t)
+    jobs.decline(job)
+    return RedirectResponse(f"/hook/wish/{job_id}?t={t}", status_code=303)
 
 
 @app.get("/api/jobs")

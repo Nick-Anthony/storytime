@@ -94,6 +94,34 @@ Audiobookshelf has its own Google login too, if you want her to use the same acc
 - **Listening:** install **AudioBooth** from the App Store (free, iOS 17 or later). Add the server `https://listen.yourdomain.com` and sign in as her Audiobookshelf user. Her books appear with their covers. She can stream them or download them for offline listening, it saves her place, and it works with CarPlay.
 - **Requesting:** open `https://books.yourdomain.com` in Safari, then tap Share → **Add to Home Screen**. It then opens like an app.
 
+## Alerts and book requests (ntfy)
+
+Story Time can send alerts to your phone through [ntfy](https://ntfy.sh), a free push-notification app.
+
+1. Install **ntfy** on your phone (App Store or Play Store).
+2. Subscribe to a topic with a long, random name, for example `storytime-8f3k2m9q7x`. Anyone who knows the name can read the alerts, so don't use something guessable.
+3. Set `NTFY_TOPIC` to the same name in Portainer, and make sure `PUBLIC_URL` is set. Then redeploy.
+
+You'll get an alert when:
+- **She asks for a book that isn't cached on TorBox.** Instead of "not ready", she sees an **Ask for it** button. The alert opens a page with **Add to TorBox** (starts a real download; it appears in her library by itself when it finishes) and **Not available**. You can also just add the book in TorBox yourself: Story Time checks every 30 minutes and picks it up. If it becomes cached on its own, it's fetched automatically.
+- **A request fails**, with the reason.
+- **Something breaks:** the TorBox mount, TorBox itself, Audiobookshelf, AudiobookBay or Prowlarr. One alert when it breaks, one when it's working again. Checked every 10 minutes.
+- **A backup fails.**
+
+Without `NTFY_TOPIC`, requests still go on the wishlist, but you only see them in `docker logs storytime`.
+
+## Backups
+
+Every night at 3am (`BACKUP_HOUR`, in `TZ`), Story Time saves the whole app-data folder to `BACKUP_DIR` as `storytime-YYYY-MM-DD-HHMM.tar.gz`, keeping the newest 14 (`BACKUP_KEEP`). That covers her listening progress, bookmarks and users (Audiobookshelf), the request list and library links (Story Time) and Prowlarr's setup. The books aren't included; they live on TorBox.
+
+- Databases are copied safely while running, so there's no need to stop anything.
+- Put `BACKUP_DIR` on another disk (a NAS share or USB drive) if you can, so a dead disk doesn't take the backups with it.
+- **To restore:** stop the stack in Portainer, then on the host:
+  ```
+  sudo tar -xzf /home/nick/storytime-backups/storytime-2026-12-14-0300.tar.gz -C /home/nick/storytime
+  ```
+  and start the stack again.
+
 ## Updating
 
 When this repo changes, open the stack in Portainer and click **Pull and redeploy**. The Story Time image is rebuilt from the repo on every deploy (`pull_policy: build`), so code changes always apply. You can also turn on Portainer's **GitOps updates** to redeploy automatically when the repo changes.
@@ -109,13 +137,17 @@ When this repo changes, open the stack in Portainer and click **Pull and redeplo
 | `ABS_TOKEN`, `ABS_LIBRARY_ID` | **Required** for books to appear quickly and get matched |
 | `APPDATA_DIR` | Settings and databases for all the containers (default `/home/nick/storytime`) |
 | `TORBOX_MOUNT_DIR` | Mount point on the host (default `/mnt/torbox`) |
-| `PUBLIC_URL` | The site's Cloudflare address, used for Google sign-in |
+| `PUBLIC_URL` | The site's Cloudflare address, used for Google sign-in and the link in request alerts |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `ALLOWED_EMAILS` | Google sign-in |
 | `APP_PASSWORD` | A shared password instead of Google |
 | `APP_NAME` | Title shown on the site |
 | `PROWLARR_CATEGORIES` | Default `3030` (audiobooks). Clear it to search all categories |
 | `PROWLARR_INDEXER_IDS` | Only search these indexers |
-| `ALLOW_UNCACHED` | `true` also lists books that aren't cached, under "Not ready right away" |
+| `ALLOW_UNCACHED` | `true` lets her start uncached downloads herself, instead of asking you |
+| `NTFY_TOPIC` | Your ntfy topic for alerts and book requests (see above) |
+| `NTFY_URL`, `NTFY_TOKEN` | Your own ntfy server and its token (default `https://ntfy.sh`, no token) |
+| `BACKUP_DIR` | Where nightly backups go on the host (default `/home/nick/storytime-backups`) |
+| `BACKUP_KEEP`, `BACKUP_HOUR`, `TZ` | How many backups to keep (`14`), when (`3`), in which time zone (`America/New_York`) |
 | `RCLONE_CACHE_MAX_SIZE` / `RCLONE_CACHE_MAX_AGE` | Read cache limits (default `5G` / `72h`) |
 | `HEAL_INTERVAL_HOURS` | How often to check books are still on TorBox (default `6`) |
 | `STORYTIME_PORT`, `PROWLARR_PORT`, `ABS_PORT` | LAN ports (defaults `8080`, `9696`, `13378`) |
@@ -135,7 +167,7 @@ When this repo changes, open the stack in Portainer and click **Pull and redeplo
 - **"Couldn't find that one" for everything:** check `docker logs storytime`. Each search logs how many results AudiobookBay and Prowlarr returned.
   - **AudiobookBay errors or 0 results:** the site may have moved. Open it in a browser, find its current address, and set `ABB_URL` to it.
   - **Prowlarr shows 0:** search in Prowlarr itself. If it finds nothing there either, the indexer is broken, or needs the FlareSolverr tag.
-- **Results found but nothing "Ready now":** nothing is cached on TorBox for that title. Set `ALLOW_UNCACHED=true` to allow slow downloads.
+- **Results found but nothing "Ready now":** nothing is cached on TorBox for that title. She can tap **Ask for it**, and you get an alert to add it.
 - **Stuck on "Adding it to your library":** run `ls /mnt/torbox` on the host. TorBox's WebDAV can take up to 15 minutes to list a new download.
 - **"Audiobookshelf didn't pick it up":** the library folder must be `/audiobooks`, and `ABS_TOKEN` must be an admin user's token.
 
@@ -144,6 +176,8 @@ When this repo changes, open the stack in Portainer and click **Pull and redeplo
 - `app/bookdrop/main.py`: the API and the page. `static/` holds the web page itself.
 - `abb.py`: built-in AudiobookBay search. It reads the search results, then each book's page for its info hash and trackers (cached in `storytime/abb_hashes.json`).
 - `prowlarr.py`: searches Prowlarr and works out each result's info hash.
+- `notify.py`, `health.py`: alerts through ntfy, and the checks that send them.
+- `backup.py`: nightly backups of the app-data folder.
 - `suggest.py`: spelling help. Type-ahead titles from Apple Books, and when a search finds nothing, a retry with the corrected title or author ("Showing results for …").
 - `torbox.py`: the cached check, adding books, and status.
 - `library.py`: refreshes the WebDAV listing, finds the folder in the mount, links its audio files into `library/Author/Title`, then scans and matches in Audiobookshelf.

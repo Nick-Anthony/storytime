@@ -67,3 +67,18 @@ AUTH_MODE = "google" if GOOGLE_CLIENT_ID else "password" if APP_PASSWORD else "n
 # Demo mode: fake search results and downloads, for trying the UI without Prowlarr/TorBox.
 PROWLARR_READY = bool(PROWLARR_URL and PROWLARR_API_KEY)
 DEMO = _flag("DEMO_MODE", False) or not TORBOX_API_KEY or not (PROWLARR_READY or ABB_ENABLED)
+
+# ---- Alerts to your phone (ntfy) ----
+# Install the ntfy app, subscribe to a hard-to-guess topic name, and put that name here.
+NTFY_URL = _env("NTFY_URL", "https://ntfy.sh").rstrip("/")
+NTFY_TOPIC = _env("NTFY_TOPIC")
+NTFY_TOKEN = _env("NTFY_TOKEN")  # only for a protected topic or your own ntfy server
+HEALTH_INTERVAL_MINUTES = float(_env("HEALTH_INTERVAL_MINUTES", "10"))
+WISH_CHECK_MINUTES = float(_env("WISH_CHECK_MINUTES", "30"))
+
+# ---- Nightly backups ----
+# The whole app-data folder is mounted at BACKUP_SOURCE; archives go to BACKUP_DIR.
+BACKUP_SOURCE = _env("BACKUP_SOURCE", "/appdata")
+BACKUP_DIR = _env("BACKUP_DIR", "/backups")
+BACKUP_KEEP = int(_env("BACKUP_KEEP", "14"))
+BACKUP_HOUR = int(_env("BACKUP_HOUR", "3"))

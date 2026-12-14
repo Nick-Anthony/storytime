@@ -1,5 +1,7 @@
 const $ = (sel) => document.querySelector(sel);
 let jobsTimer = null;
+let INFO = {};
+const QUIET = ["done", "error", "wished", "unavailable"]; // nothing happening right now
 
 async function api(path, opts = {}) {
   const res = await fetch(path, {
@@ -69,12 +71,15 @@ async function runSearch(q, exact = false) {
     data.other.forEach((c) => $("#other").append(card(c)));
     if (data.other.length) {
       $("#other-wrap").hidden = false;
+      $("#other-wrap").open = data.ready.length === 0;
       $("#other-count").textContent = data.other.length;
     }
     if (data.ready.length) {
       $("#status").textContent = data.ready.length === 1 ? "1 book ready to listen:" : `${data.ready.length} books ready to listen:`;
     } else if (data.other_count) {
-      $("#status").textContent = "Found it, but it isn't ready to download right now. Try another title, or check back in a few days.";
+      $("#status").textContent = data.other.length
+        ? "Found it, but it isn't ready right away. Tap “Ask for it” and it'll be added for you."
+        : "Found it, but it isn't ready to download right now. Try another title, or check back in a few days.";
     } else if (data.suggestions && data.suggestions.length) {
       $("#status").replaceChildren("Couldn't find ", quoted(q), ". Did you mean:");
       showDidYouMean(data.suggestions);
@@ -207,7 +212,7 @@ function card(c) {
   }).catch(useSourceCover);
 
   const btn = el.querySelector(".get");
-  if (!c.cached) btn.textContent = "Try to get it";
+  if (!c.cached) btn.textContent = INFO.allow_uncached ? "Try to get it" : "Ask for it";
   btn.addEventListener("click", () => request(c.best.id, btn, meta, c.name));
 
   if (c.others.length) {
@@ -232,13 +237,18 @@ async function request(releaseId, btn, meta, fallbackName) {
   const label = btn.textContent;
   btn.textContent = "Asking…";
   try {
-    await api("/api/get", {
+    const job = await api("/api/get", {
       method: "POST",
       body: JSON.stringify({ release_id: releaseId, title: meta.title || "", author: meta.author || "", cover: meta.cover || "" }),
     });
-    btn.textContent = "✓ On its way";
     btn.classList.add("done");
-    toast(`“${meta.title || fallbackName}” is on its way. Check “My books”.`);
+    if (job.status === "wished") {
+      btn.textContent = "✓ Asked for it";
+      toast(`We've asked for “${meta.title || fallbackName}”. It'll show up in “My books” when it's ready.`);
+    } else {
+      btn.textContent = "✓ On its way";
+      toast(`“${meta.title || fallbackName}” is on its way. Check “My books”.`);
+    }
     $("#busy-dot").hidden = false;
     pollJobs();
   } catch (err) {
@@ -258,7 +268,7 @@ async function refreshJobs() {
   $("#jobs-empty").hidden = jobs.length > 0;
   let busy = false;
   for (const j of jobs) {
-    const active = !["done", "error"].includes(j.status);
+    const active = !QUIET.includes(j.status);
     busy ||= active;
     const li = document.createElement("li");
     li.className = `job ${j.status}`;
@@ -320,6 +330,7 @@ const LOGIN_ERRORS = {
 
 (async () => {
   const info = await api("/api/info");
+  INFO = info;
   document.title = info.name;
   $("#app-name").textContent = info.name;
   $("#demo-banner").hidden = !info.demo;

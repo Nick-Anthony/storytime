@@ -16,12 +16,15 @@ import uuid
 
 import httpx
 
-from . import config, library, torbox
+from . import auth, config, library, notify, torbox
 
 log = logging.getLogger("bookdrop.jobs")
 
 ACTIVE = {"queued", "adding", "waiting", "linking"}
+WISHED = "wished"            # not cached on TorBox: waiting for you to add it
+UNAVAILABLE = "unavailable"  # you said no
 WAIT_LIMIT_SECONDS = 6 * 3600
+UNCACHED_WAIT_LIMIT_SECONDS = 7 * 24 * 3600  # a real download can take days with few seeders
 MOUNT_WAIT_SECONDS = 25 * 60   # TorBox's WebDAV refreshes on its own every 15 minutes
 ABS_WAIT_SECONDS = 10 * 60
 
@@ -81,7 +84,7 @@ def remove(job_id: str) -> bool:
     job = _jobs.get(job_id)
     if not job or job["status"] in ACTIVE:
         return False
-    if job["status"] == "error":
+    if job["status"] in ("error", UNAVAILABLE):
         _jobs.pop(job_id)
     else:
         job["hidden"] = True
@@ -89,7 +92,8 @@ def remove(job_id: str) -> bool:
     return True
 
 
-def create(*, release: dict, title: str, author: str, cover: str, torrent: bytes | None) -> dict:
+def create(*, release: dict, title: str, author: str, cover: str, torrent: bytes | None,
+           wish: bool = False, requested_by: str = "") -> dict:
     job_id = uuid.uuid4().hex[:12]
     if torrent:
         with open(os.path.join(_torrent_dir, job_id + ".torrent"), "wb") as f:
@@ -110,11 +114,104 @@ def create(*, release: dict, title: str, author: str, cover: str, torrent: bytes
         "progress": 0.0,
         "message": "In line",
         "created": time.time(),
+        "requested_by": requested_by,
+        "size": release.get("size", 0),
+        "seeders": release.get("seeders", 0),
+        "format": release.get("format", ""),
+        "indexer": release.get("indexer", ""),
     }
     _jobs[job_id] = job
+    if wish:
+        job.update(status=WISHED, uncached=True, progress=0.0,
+                   message="Asked for it. It'll show up here once it's ready.")
+        _save()
+        _start(_announce_wish(job))
+        return job
     _save()
     _start(_run_demo(job) if config.DEMO else _run(job))
     return job
+
+
+# ---------- wishlist: books that aren't cached on TorBox ----------
+
+def wish_link(job: dict) -> str | None:
+    """The link in the alert: a small page with 'Add to TorBox' / 'Not available' buttons."""
+    if not config.PUBLIC_URL:
+        return None
+    return f"{config.PUBLIC_URL}/hook/wish/{job['id']}?t={auth.link_token('wish:' + job['id'])}"
+
+
+def get(job_id: str) -> dict | None:
+    return _jobs.get(job_id)
+
+
+def _size(b: float) -> str:
+    return f"{b / 1e9:.1f} GB" if b >= 1e9 else f"{b / 1e6:.0f} MB"
+
+
+async def _announce_wish(job: dict) -> None:
+    who = job.get("requested_by") or "Someone"
+    lines = [f"{who} asked for \u201c{job['title']}\u201d" + (f" by {job['author']}" if job.get("author") else "") + "."]
+    lines.append("It isn't cached on TorBox, so it needs a real download.")
+    facts = [x for x in ((job.get("format") or "").upper(), _size(job["size"]) if job.get("size") else "",
+                         f"{job['seeders']} seeders" if job.get("seeders") else "", job.get("indexer") or "") if x]
+    if facts:
+        lines.append(" \u00b7 ".join(facts))
+    link = wish_link(job)
+    if link:
+        lines.append("Tap to add it to TorBox (or say it's not available).")
+    else:
+        lines.append("Set PUBLIC_URL to get a one-tap link. Or add it in TorBox yourself; it's picked up automatically.")
+    if job.get("hash"):
+        lines.append(f"Hash: {job['hash']}")
+    await notify.send(f"Book request: {job['title']}", "\n".join(lines), priority=4, tags=["books"],
+                      click=link, actions=[{"action": "view", "label": "Open", "url": link}] if link else None)
+
+
+def approve(job: dict, torrent_id: int | None = None) -> bool:
+    """Start the download for a wished book (you said yes, or it showed up on TorBox)."""
+    if job["status"] != WISHED:
+        return False
+    job["torrent_id"] = torrent_id
+    _update(job, status="queued", progress=0.0, message="On its way")
+    _start(_run_demo(job) if config.DEMO else _run(job))
+    return True
+
+
+def decline(job: dict) -> bool:
+    if job["status"] != WISHED:
+        return False
+    _update(job, status=UNAVAILABLE, message="Sorry, this one isn't available right now.")
+    return True
+
+
+async def check_wishes() -> int:
+    """Start wished books that are now cached, or that you added to TorBox yourself."""
+    wished = [j for j in _jobs.values() if j["status"] == WISHED and j.get("hash")]
+    if not wished:
+        return 0
+    started = 0
+    async with httpx.AsyncClient() as client:
+        cached = await torbox.check_cached(client, [j["hash"] for j in wished])
+        mine = {str(t.get("hash", "")).lower(): t for t in await torbox.my_torrents(client)}
+    for job in wished:
+        if job["hash"] in mine:
+            log.info("wished book %s is in the TorBox account now", job["title"])
+            started += approve(job, int(mine[job["hash"]]["id"]))
+        elif job["hash"] in cached:
+            log.info("wished book %s is cached on TorBox now", job["title"])
+            started += approve(job)
+    return started
+
+
+async def _wishes_forever() -> None:
+    await asyncio.sleep(120)
+    while True:
+        try:
+            await check_wishes()
+        except Exception:
+            log.exception("wishlist check failed")
+        await asyncio.sleep(config.WISH_CHECK_MINUTES * 60)
 
 
 def _start(coro) -> None:
@@ -129,6 +226,7 @@ def start_background() -> None:
             _start(_run_demo(job) if config.DEMO else _run(job))
     if not config.DEMO:
         _start(_heal_forever())
+        _start(_wishes_forever())
 
 
 # ---------- one request ----------
@@ -145,9 +243,14 @@ async def _run(job: dict) -> None:
             await _link(client, job)
             _update(job, status="done", progress=1.0, message="Ready in your library")
             log.info("finished %s (%s)", job["title"], job["folder"])
+        if job.get("uncached"):
+            await notify.send(f"Ready: {job['title']}", f"\u201c{job['title']}\u201d is in the library now.",
+                              priority=2, tags=["white_check_mark"])
     except Exception as e:
         log.exception("job %s failed", job["id"])
         _update(job, status="error", message=f"Something went wrong: {e}")
+        await notify.send(f"Request failed: {job['title']}", f"{e}\n\nCheck: docker logs storytime",
+                          priority=4, tags=["warning"])
 
 
 async def _add(client: httpx.AsyncClient, job: dict) -> int:
@@ -177,10 +280,13 @@ async def _wait_ready(client: httpx.AsyncClient, job: dict) -> dict:
                 job["hash"] = str(t["hash"]).lower()
             return t
         state = str(t.get("download_state", "")).lower()
-        if state in ("error", "failed", "stalled (no seeds)"):
+        # A real (uncached) download can sit "stalled" until a seeder shows up; give it time.
+        fatal = ("error", "failed") if job.get("uncached") else ("error", "failed", "stalled (no seeds)")
+        if state in fatal:
             raise torbox.TorBoxError(f"TorBox says: {state}")
-        if time.time() - started > WAIT_LIMIT_SECONDS:
-            raise torbox.TorBoxError("Gave up after 6 hours of waiting")
+        limit = UNCACHED_WAIT_LIMIT_SECONDS if job.get("uncached") else WAIT_LIMIT_SECONDS
+        if time.time() - started > limit:
+            raise torbox.TorBoxError(f"Gave up after {limit // 3600} hours of waiting")
         pct = float(t.get("progress") or 0)
         _update(job, status="waiting", progress=round(pct * 0.6, 3),
                 message=f"TorBox is fetching it ({pct:.0%})")
