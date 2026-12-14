@@ -23,13 +23,23 @@ def _abs_headers() -> dict:
     return {"Authorization": f"Bearer {config.ABS_TOKEN}"}
 
 
+_webdav_refresh_works = True
+
+
 async def refresh_listing(client: httpx.AsyncClient) -> None:
     """Ask TorBox to rebuild its WebDAV listing, then rclone to forget its cached listing."""
-    try:
-        await client.get(f"{config.TORBOX_WEBDAV_URL}/refresh/",
-                         auth=("torbox", config.TORBOX_API_KEY), timeout=30)
-    except httpx.HTTPError as e:
-        log.info("TorBox WebDAV refresh failed (it refreshes by itself every 15 min): %s", e)
+    global _webdav_refresh_works
+    if _webdav_refresh_works:
+        try:
+            r = await client.get(f"{config.TORBOX_WEBDAV_URL}/refresh/",
+                                 auth=("torbox", config.TORBOX_API_KEY), timeout=30)
+            if r.status_code in (401, 403, 404, 405):
+                # Not available with API-key logins; TorBox still refreshes by itself every 15 min.
+                _webdav_refresh_works = False
+                log.info("TorBox WebDAV manual refresh unavailable (HTTP %s); relying on its "
+                         "15-minute auto refresh", r.status_code)
+        except httpx.HTTPError as e:
+            log.info("TorBox WebDAV refresh failed (it refreshes by itself every 15 min): %s", e)
     if config.RCLONE_RC_URL:
         try:
             await client.post(f"{config.RCLONE_RC_URL}/vfs/refresh", json={"recursive": False}, timeout=60)

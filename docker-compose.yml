@@ -37,12 +37,22 @@ services:
       - RCLONE_CONFIG_TORBOX_URL=https://webdav.torbox.app
       - RCLONE_CONFIG_TORBOX_VENDOR=other
       - RCLONE_CONFIG_TORBOX_USER=torbox   # TorBox accepts "torbox" + your API key
+    # Give rclone time to unmount cleanly when the stack is stopped or redeployed.
+    stop_grace_period: 30s
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
+        # A previous run that didn't unmount cleanly leaves a dead mount behind, which
+        # stops rclone from mounting again. Clear any FUSE mount left at /mnt/torbox.
+        n=0
+        while grep -q ' /mnt/torbox fuse' /proc/mounts && [ $$n -lt 5 ]; do
+          echo "clearing leftover mount at /mnt/torbox"
+          fusermount3 -uz /mnt/torbox 2>/dev/null || fusermount -uz /mnt/torbox 2>/dev/null || umount -l /mnt/torbox
+          n=$$((n + 1))
+        done
         export RCLONE_CONFIG_TORBOX_PASS="$$(rclone obscure "$$TORBOX_API_KEY")"
         exec rclone mount torbox: /mnt/torbox \
-          --read-only --allow-other \
+          --read-only --allow-other --allow-non-empty \
           --cache-dir /cache \
           --vfs-cache-mode full \
           --vfs-cache-max-size ${RCLONE_CACHE_MAX_SIZE:-5G} \
