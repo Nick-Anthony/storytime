@@ -104,7 +104,7 @@ services:
       prowlarr:
         condition: service_started
       rclone:
-        condition: service_healthy
+        condition: service_started
     networks:
       - homelab
 
@@ -149,7 +149,7 @@ services:
       - "${ABS_PORT:-13378}:80"
     depends_on:
       rclone:
-        condition: service_healthy
+        condition: service_started
     networks:
       - homelab
 
