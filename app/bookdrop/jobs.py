@@ -26,7 +26,8 @@ UNAVAILABLE = "unavailable"  # you said no
 WAIT_LIMIT_SECONDS = 6 * 3600
 UNCACHED_WAIT_LIMIT_SECONDS = 7 * 24 * 3600  # a real download can take days with few seeders
 MOUNT_WAIT_SECONDS = 25 * 60   # TorBox's WebDAV refreshes on its own every 15 minutes
-ABS_WAIT_SECONDS = 10 * 60
+ABS_WAIT_SECONDS = 20 * 60
+ABS_RESCAN_SECONDS = 5 * 60
 
 _jobs: dict[str, dict] = {}
 _path = os.path.join(config.DATA_DIR, "jobs.json")
@@ -312,14 +313,19 @@ async def _link(client: httpx.AsyncClient, job: dict) -> None:
         log.warning("ABS_TOKEN/ABS_LIBRARY_ID not set: Audiobookshelf will only find it on its next scheduled scan")
         return
 
+    # One scan reads every new file through the TorBox mount, which can take minutes for a big
+    # single MP3. Ask again only every few minutes; asking sooner just gets "Already scanning".
     started = time.time()
+    last_scan = 0.0
     item = None
     while not item:
-        await library.scan(client)
+        if time.time() - last_scan > ABS_RESCAN_SECONDS:
+            await library.scan(client)
+            last_scan = time.time()
         await asyncio.sleep(20)
         item = await library.find_item(client, lib_path)
         if not item and time.time() - started > ABS_WAIT_SECONDS:
-            raise RuntimeError("Audiobookshelf didn't pick it up. Is its library folder /audiobooks?")
+            raise RuntimeError("Audiobookshelf couldn't add it (it may not have been able to read the files)")
     _update(job, abs_item_id=item["id"], progress=0.9, message="Finding the cover")
     try:
         await library.quick_match(client, item["id"], job.get("title", ""), job.get("author", ""))
