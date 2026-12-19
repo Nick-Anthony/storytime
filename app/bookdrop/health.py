@@ -43,7 +43,14 @@ async def _audiobookshelf(client: httpx.AsyncClient) -> None:
 
 
 async def _audiobookbay(client: httpx.AsyncClient) -> None:
-    r = await client.get(config.ABB_URL + "/", headers=abb.HEADERS, timeout=30, follow_redirects=True)
+    try:
+        r = await abb.http(client).get(config.ABB_URL + "/", headers=abb.HEADERS, timeout=30,
+                                       follow_redirects=True)
+    except (httpx.ProxyError, httpx.ConnectError) as e:
+        if config.ABB_PROXY:
+            raise Problem(f"Can't reach AudiobookBay through the VPN ({type(e).__name__}). "
+                          "Check the storytime-vpn container's logs.")
+        raise
     if r.status_code != 200:
         raise Problem(f"AudiobookBay answered HTTP {r.status_code} at {config.ABB_URL}. "
                       "If the site moved to a new address, set ABB_URL.")

@@ -113,6 +113,20 @@ class Unavailable(Exception):
     pass
 
 
+_proxied: httpx.AsyncClient | None = None
+
+
+def http(client: httpx.AsyncClient) -> httpx.AsyncClient:
+    """The connection to use for AudiobookBay: through ABB_PROXY (the VPN) when it's set, so only
+    AudiobookBay sees the VPN's address and everything else stays on the home connection."""
+    global _proxied
+    if not config.ABB_PROXY:
+        return client
+    if _proxied is None:
+        _proxied = httpx.AsyncClient(proxy=config.ABB_PROXY)
+    return _proxied
+
+
 async def _details(client: httpx.AsyncClient, url: str) -> dict | None:
     if url in _cache:
         return _cache[url]
@@ -135,6 +149,7 @@ async def search(client: httpx.AsyncClient, query: str) -> list[dict]:
     if time.time() < _down_until:
         mins = round((_down_until - time.time()) / 60)
         raise Unavailable(f"not answering earlier; trying again in about {mins} min")
+    client = http(client)
     base = config.ABB_URL
     posts: list[dict] = []
     try:

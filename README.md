@@ -122,6 +122,19 @@ Every night at 3am (`BACKUP_HOUR`, in `TZ`), Story Time saves the whole app-data
   ```
   and start the stack again.
 
+## AudiobookBay through Proton VPN
+
+AudiobookBay blocks home IPs that load too many of its pages. To keep searching while blocked (or to avoid it), Story Time can send **only** its AudiobookBay traffic through Proton VPN, using the `storytime-vpn` container (gluetun). TorBox, Prowlarr, Audiobookshelf and everything else on your network stay on your normal connection. If the VPN drops, its kill switch blocks the traffic rather than falling back to your home IP.
+
+1. Sign in at **account.protonvpn.com** → **Downloads** → **WireGuard configuration**.
+2. Give it a name (`storytime`), platform **Router** or **GNU/Linux**, leave **NAT-PMP** and **VPN Accelerator** at their defaults, pick any server, and click **Create**.
+3. In the config it shows, copy only the value after `PrivateKey = `. Treat it like a password: paste it straight into Portainer, not into chats or the repo.
+4. In Portainer, set `PROTON_WIREGUARD_KEY` to it. On the **free** Proton plan, also set `PROTON_FREE_ONLY=on`. Optionally set `VPN_COUNTRIES` (for example `Netherlands`). **Pull and redeploy.**
+5. Check it connected: `docker logs storytime-vpn --tail 20` should show `Public IP address is ...` with a Proton address, not yours.
+6. Set `ABB_PROXY=http://storytime-vpn:8888` and **Pull and redeploy** again. Story Time's log then shows AudiobookBay results again.
+
+If `storytime-vpn` keeps restarting, the key is missing or wrong (its log says which). If AudiobookBay also blocks that Proton server, set a different `VPN_COUNTRIES` and redeploy to get a new address.
+
 ## Updating
 
 When this repo changes, open the stack in Portainer and click **Pull and redeploy**. The Story Time image is rebuilt from the repo on every deploy (`pull_policy: build`), so code changes always apply. You can also turn on Portainer's **GitOps updates** to redeploy automatically when the repo changes.
@@ -133,6 +146,9 @@ When this repo changes, open the stack in Portainer and click **Pull and redeplo
 | `TORBOX_API_KEY` | **Required.** Used for the cached check, adding books, and the WebDAV mount |
 | `ABB_ENABLED` | Built-in AudiobookBay search (default `true`) |
 | `ABB_URL` | AudiobookBay's address (default `https://audiobookbay.lu`). Change it if the site moves |
+| `ABB_PROXY` | Send only AudiobookBay traffic through a proxy, e.g. `http://storytime-vpn:8888` (the Proton VPN container) |
+| `ABB_MAX_RESULTS`, `ABB_PAGES` | How many AudiobookBay results to look up per search (default 10, from 1 results page). Each result is one page load on the site |
+| `PROTON_WIREGUARD_KEY`, `PROTON_FREE_ONLY`, `VPN_COUNTRIES` | Proton VPN for AudiobookBay searches, see below |
 | `PROWLARR_API_KEY` | Optional: adds the indexers you set up in Prowlarr |
 | `ABS_TOKEN`, `ABS_LIBRARY_ID` | **Required** for books to appear quickly and get matched |
 | `APPDATA_DIR` | Settings and databases for all the containers (default `/home/nick/storytime`) |
@@ -165,7 +181,7 @@ When this repo changes, open the stack in Portainer and click **Pull and redeplo
 
 - **The stack won't start, or `storytime-rclone` stays unhealthy:** `TORBOX_API_KEY` is missing or wrong, or WebDAV isn't on your TorBox plan. Check the `storytime-rclone` logs.
 - **"Couldn't find that one" for everything:** check `docker logs storytime`. Each search logs how many results AudiobookBay and Prowlarr returned.
-  - **AudiobookBay errors or 0 results:** the site may have moved. Open it in a browser, find its current address, and set `ABB_URL` to it.
+  - **AudiobookBay errors or 0 results:** if it opens on your phone's mobile data but not at home, it has blocked your home IP: use the Proton VPN section above, or wait a day or two. If it doesn't open anywhere, the site may have moved: find its current address and set `ABB_URL` to it.
   - **Prowlarr shows 0:** search in Prowlarr itself. If it finds nothing there either, the indexer is broken, or needs the FlareSolverr tag.
 - **Results found but nothing "Ready now":** nothing is cached on TorBox for that title. She can tap **Ask for it**, and you get an alert to add it.
 - **Stuck on "Adding it to your library":** run `ls /mnt/torbox` on the host. TorBox's WebDAV can take up to 15 minutes to list a new download.

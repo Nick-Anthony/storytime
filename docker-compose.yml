@@ -94,6 +94,8 @@ services:
       - PROWLARR_INDEXER_IDS=${PROWLARR_INDEXER_IDS:-}
       - ABB_ENABLED=${ABB_ENABLED:-true}
       - ABB_URL=${ABB_URL:-https://audiobookbay.lu}
+      # Only AudiobookBay goes through the VPN. Set to http://storytime-vpn:8888 once the VPN is set up.
+      - ABB_PROXY=${ABB_PROXY:-}
       - TORBOX_API_KEY=${TORBOX_API_KEY}
       - ALLOW_UNCACHED=${ALLOW_UNCACHED:-false}
       - ABS_URL=http://storytime-abs:80
@@ -180,6 +182,28 @@ services:
     depends_on:
       rclone:
         condition: service_started
+    networks:
+      - homelab
+
+  # Proton VPN, used only as a proxy for AudiobookBay searches (ABB_PROXY). Nothing else goes
+  # through it. If the VPN drops, its kill switch blocks the traffic instead of using your home IP.
+  vpn:
+    image: qmcgaw/gluetun:latest
+    container_name: storytime-vpn
+    restart: unless-stopped
+    cap_add: [NET_ADMIN]
+    devices: ["/dev/net/tun:/dev/net/tun"]
+    environment:
+      - VPN_SERVICE_PROVIDER=protonvpn
+      - VPN_TYPE=wireguard
+      - WIREGUARD_PRIVATE_KEY=${PROTON_WIREGUARD_KEY:-}
+      - SERVER_COUNTRIES=${VPN_COUNTRIES:-}
+      - FREE_ONLY=${PROTON_FREE_ONLY:-off}
+      - HTTPPROXY=on
+      - HTTPPROXY_LISTENING_ADDRESS=:8888
+      - TZ=${TZ:-America/New_York}
+    expose:
+      - "8888"
     networks:
       - homelab
 

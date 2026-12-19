@@ -24,8 +24,10 @@ PROWLARR_INDEXER_IDS = [i for i in _env("PROWLARR_INDEXER_IDS").split(",") if i.
 ABB_ENABLED = _flag("ABB_ENABLED", True)
 # The site moves between domains now and then; change this if searches start failing.
 ABB_URL = _env("ABB_URL", "https://audiobookbay.lu").rstrip("/")
-ABB_PAGES = int(_env("ABB_PAGES", "2"))
-ABB_MAX_RESULTS = int(_env("ABB_MAX_RESULTS", "20"))
+ABB_PAGES = int(_env("ABB_PAGES", "1"))
+ABB_MAX_RESULTS = int(_env("ABB_MAX_RESULTS", "10"))
+# Send only AudiobookBay traffic through this proxy (the VPN container), e.g. http://storytime-vpn:8888
+ABB_PROXY = _env("ABB_PROXY", "")
 
 TORBOX_API_KEY = _env("TORBOX_API_KEY")
 TORBOX_BASE = _env("TORBOX_BASE", "https://api.torbox.app/v1/api").rstrip("/")
