@@ -96,6 +96,10 @@ services:
       - ABB_URL=${ABB_URL:-https://audiobookbay.lu}
       # Only AudiobookBay goes through the VPN. Set to http://storytime-vpn:8888 once the VPN is set up.
       - ABB_PROXY=${ABB_PROXY:-}
+      # When AudiobookBay blocks the VPN's address, move to another server (at most this often a day).
+      - VPN_CONTROL_URL=http://storytime-vpn:8000
+      - VPN_MAX_SWITCHES=${VPN_MAX_SWITCHES:-3}
+      - ABB_CHECK_HOURS=${ABB_CHECK_HOURS:-6}
       - TORBOX_API_KEY=${TORBOX_API_KEY}
       - ALLOW_UNCACHED=${ALLOW_UNCACHED:-false}
       - ABS_URL=http://storytime-abs:80
@@ -108,6 +112,7 @@ services:
       - NTFY_URL=${NTFY_URL:-https://ntfy.sh}
       - NTFY_TOPIC=${NTFY_TOPIC:-}
       - NTFY_TOKEN=${NTFY_TOKEN:-}
+      - BACKUP_ENABLED=${BACKUP_ENABLED:-false}
       - BACKUP_KEEP=${BACKUP_KEEP:-14}
       - BACKUP_HOUR=${BACKUP_HOUR:-3}
       - TZ=${TZ:-America/New_York}
@@ -120,7 +125,7 @@ services:
     volumes:
       - ${APPDATA_DIR:-/home/nick/storytime}/storytime:/data
       - ${APPDATA_DIR:-/home/nick/storytime}/library:/library
-      # Nightly backups: reads the whole app-data folder, writes archives to BACKUP_DIR.
+      # Nightly backups (only if BACKUP_ENABLED=true): reads the whole app-data folder, writes archives to BACKUP_DIR.
       - ${APPDATA_DIR:-/home/nick/storytime}:/appdata
       - ${BACKUP_DIR:-/home/nick/storytime-backups}:/backups
       - <<: *torbox-mount
@@ -202,10 +207,24 @@ services:
       - HTTPPROXY=on
       - HTTPPROXY_LISTENING_ADDRESS=:8888
       - TZ=${TZ:-America/New_York}
+    configs:
+      - source: vpn-control
+        target: /gluetun/auth/config.toml
     expose:
       - "8888"
     networks:
       - homelab
+
+# What Story Time may ask the VPN container: reconnect, and which address it has. Everything else,
+# including the settings that hold the WireGuard key, stays off limits. Port 8000 isn't published,
+# so only containers on the homelab network can reach it.
+configs:
+  vpn-control:
+    content: |
+      [[roles]]
+      name = "storytime"
+      auth = "none"
+      routes = ["GET /v1/vpn/status", "PUT /v1/vpn/status", "GET /v1/publicip/ip"]
 
 networks:
   homelab:

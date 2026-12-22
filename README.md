@@ -105,14 +105,16 @@ Story Time can send alerts to your phone through [ntfy](https://ntfy.sh), a free
 You'll get an alert when:
 - **She asks for a book that isn't cached on TorBox.** Instead of "not ready", she sees an **Ask for it** button. The alert opens a page with **Add to TorBox** (starts a real download; it appears in her library by itself when it finishes) and **Not available**. You can also just add the book in TorBox yourself: Story Time checks every 30 minutes and picks it up. If it becomes cached on its own, it's fetched automatically.
 - **A request fails**, with the reason.
-- **Something breaks:** the TorBox mount, TorBox itself, Audiobookshelf, AudiobookBay or Prowlarr. One alert when it breaks, one when it's working again. Checked every 10 minutes.
-- **A backup fails.**
+- **Something breaks:** the TorBox mount, TorBox itself, Audiobookshelf, AudiobookBay or Prowlarr. One alert when it breaks, one when it's working again. Checked every 10 minutes. AudiobookBay is the exception: it's only loaded every 6 hours if nobody has searched, and hourly while it's failing, so it can take a few hours to hear about.
+- **A backup fails**, if you turn backups on.
 
 Without `NTFY_TOPIC`, requests still go on the wishlist, but you only see them in `docker logs storytime`.
 
 ## Backups
 
-Every night at 3am (`BACKUP_HOUR`, in `TZ`), Story Time saves the whole app-data folder to `BACKUP_DIR` as `storytime-YYYY-MM-DD-HHMM.tar.gz`, keeping the newest 14 (`BACKUP_KEEP`). That covers her listening progress, bookmarks and users (Audiobookshelf), the request list and library links (Story Time) and Prowlarr's setup. The books aren't included; they live on TorBox.
+**Off by default.** To turn them on, set `BACKUP_ENABLED=true` and redeploy. Without them, a dead disk means losing her listening progress and the request list (the TorBox books themselves are safe).
+
+When on: every night at 3am (`BACKUP_HOUR`, in `TZ`), Story Time saves the whole app-data folder to `BACKUP_DIR` as `storytime-YYYY-MM-DD-HHMM.tar.gz`, keeping the newest 14 (`BACKUP_KEEP`). That covers her listening progress, bookmarks and users (Audiobookshelf), the request list and library links (Story Time) and Prowlarr's setup. TorBox books aren't included, but audiobook files you put in the library folder yourself are, in every archive.
 
 - Databases are copied safely while running, so there's no need to stop anything.
 - Put `BACKUP_DIR` on another disk (a NAS share or USB drive) if you can, so a dead disk doesn't take the backups with it.
@@ -133,7 +135,9 @@ AudiobookBay blocks home IPs that load too many of its pages. To keep searching 
 5. Check it connected: `docker logs storytime-vpn --tail 20` should show `Public IP address is ...` with a Proton address, not yours.
 6. Set `ABB_PROXY=http://storytime-vpn:8888` and **Pull and redeploy** again. Story Time's log then shows AudiobookBay results again.
 
-If `storytime-vpn` keeps restarting, the key is missing or wrong (its log says which). If AudiobookBay also blocks that Proton server, set a different `VPN_COUNTRIES` and redeploy to get a new address.
+If `storytime-vpn` keeps restarting, the key is missing or wrong (its log says which).
+
+**If AudiobookBay blocks the VPN's address too,** Story Time moves to another Proton server by itself, then tries again after its usual 15-minute pause. It does this at most 3 times a day (`VPN_MAX_SWITCHES`), and if AudiobookBay still doesn't work you get an alert. List several countries in `VPN_COUNTRIES` (for example `Netherlands,Switzerland,Canada`), or leave it blank, so there are plenty of servers to pick from. To switch by hand, restart the `storytime-vpn` container.
 
 ## Updating
 
@@ -149,6 +153,8 @@ When this repo changes, open the stack in Portainer and click **Pull and redeplo
 | `ABB_PROXY` | Send only AudiobookBay traffic through a proxy, e.g. `http://storytime-vpn:8888` (the Proton VPN container) |
 | `ABB_MAX_RESULTS`, `ABB_PAGES` | How many AudiobookBay results to look up per search (default 10, from 1 results page). Each result is one page load on the site |
 | `PROTON_WIREGUARD_KEY`, `PROTON_FREE_ONLY`, `VPN_COUNTRIES` | Proton VPN for AudiobookBay searches, see below |
+| `VPN_MAX_SWITCHES` | How many times a day to move to another VPN server when AudiobookBay blocks this one (default `3`, `0` = never) |
+| `ABB_CHECK_HOURS` | How often to load AudiobookBay just to check it works, when no search has (default `6`) |
 | `PROWLARR_API_KEY` | Optional: adds the indexers you set up in Prowlarr |
 | `ABS_TOKEN`, `ABS_LIBRARY_ID` | **Required** for books to appear quickly and get matched |
 | `APPDATA_DIR` | Settings and databases for all the containers (default `/home/nick/storytime`) |
@@ -162,6 +168,7 @@ When this repo changes, open the stack in Portainer and click **Pull and redeplo
 | `ALLOW_UNCACHED` | `true` lets her start uncached downloads herself, instead of asking you |
 | `NTFY_TOPIC` | Your ntfy topic for alerts and book requests (see above) |
 | `NTFY_URL`, `NTFY_TOKEN` | Your own ntfy server and its token (default `https://ntfy.sh`, no token) |
+| `BACKUP_ENABLED` | `true` turns on nightly backups (default `false`) |
 | `BACKUP_DIR` | Where nightly backups go on the host (default `/home/nick/storytime-backups`) |
 | `BACKUP_KEEP`, `BACKUP_HOUR`, `TZ` | How many backups to keep (`14`), when (`3`), in which time zone (`America/New_York`) |
 | `RCLONE_CACHE_MAX_SIZE` / `RCLONE_CACHE_MAX_AGE` | Read cache limits (default `5G` / `72h`) |
@@ -193,6 +200,7 @@ When this repo changes, open the stack in Portainer and click **Pull and redeplo
 - `abb.py`: built-in AudiobookBay search. It reads the search results, then each book's page for its info hash and trackers (cached in `storytime/abb_hashes.json`).
 - `prowlarr.py`: searches Prowlarr and works out each result's info hash.
 - `notify.py`, `health.py`: alerts through ntfy, and the checks that send them.
+- `vpn.py`: moves the VPN to another server when AudiobookBay blocks the current one.
 - `backup.py`: nightly backups of the app-data folder.
 - `suggest.py`: spelling help. Type-ahead titles from Apple Books, and when a search finds nothing, a retry with the corrected title or author ("Showing results for …").
 - `torbox.py`: the cached check, adding books, and status.

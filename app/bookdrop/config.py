@@ -28,6 +28,13 @@ ABB_PAGES = int(_env("ABB_PAGES", "1"))
 ABB_MAX_RESULTS = int(_env("ABB_MAX_RESULTS", "10"))
 # Send only AudiobookBay traffic through this proxy (the VPN container), e.g. http://storytime-vpn:8888
 ABB_PROXY = _env("ABB_PROXY", "")
+# The VPN container's control address, used to move to another server when AudiobookBay blocks this
+# one, and how many times a day it may do that (0 = never).
+VPN_CONTROL_URL = _env("VPN_CONTROL_URL").rstrip("/")
+VPN_MAX_SWITCHES = int(_env("VPN_MAX_SWITCHES", "3"))
+# How often to load AudiobookBay just to check it works, if no search has: normally, and after a failure.
+ABB_CHECK_HOURS = float(_env("ABB_CHECK_HOURS", "6"))
+ABB_RETRY_HOURS = float(_env("ABB_RETRY_HOURS", "1"))
 
 TORBOX_API_KEY = _env("TORBOX_API_KEY")
 TORBOX_BASE = _env("TORBOX_BASE", "https://api.torbox.app/v1/api").rstrip("/")
@@ -78,7 +85,8 @@ NTFY_TOKEN = _env("NTFY_TOKEN")  # only for a protected topic or your own ntfy s
 HEALTH_INTERVAL_MINUTES = float(_env("HEALTH_INTERVAL_MINUTES", "10"))
 WISH_CHECK_MINUTES = float(_env("WISH_CHECK_MINUTES", "30"))
 
-# ---- Nightly backups ----
+# ---- Nightly backups (off unless BACKUP_ENABLED=true) ----
+BACKUP_ENABLED = _flag("BACKUP_ENABLED", False)
 # The whole app-data folder is mounted at BACKUP_SOURCE; archives go to BACKUP_DIR.
 BACKUP_SOURCE = _env("BACKUP_SOURCE", "/appdata")
 BACKUP_DIR = _env("BACKUP_DIR", "/backups")
