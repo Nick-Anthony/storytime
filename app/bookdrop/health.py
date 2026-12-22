@@ -9,9 +9,12 @@ import time
 
 import httpx
 
-from . import abb, config, library, notify
+from . import abb, config, library, notify, vpn
 
 log = logging.getLogger("bookdrop.health")
+
+
+ABB_ALERT_AFTER = 3  # AudiobookBay failures in a row, which leaves time for a couple of VPN switches
 
 
 class Problem(Exception):
@@ -43,17 +46,19 @@ async def _audiobookshelf(client: httpx.AsyncClient) -> None:
 
 
 async def _audiobookbay(client: httpx.AsyncClient) -> None:
-    try:
-        r = await abb.http(client).get(config.ABB_URL + "/", headers=abb.HEADERS, timeout=30,
-                                       follow_redirects=True)
-    except (httpx.ProxyError, httpx.ConnectError) as e:
-        if config.ABB_PROXY:
-            raise Problem(f"Can't reach AudiobookBay through the VPN ({type(e).__name__}). "
-                          "Check the storytime-vpn container's logs.")
-        raise
-    if r.status_code != 200:
-        raise Problem(f"AudiobookBay answered HTTP {r.status_code} at {config.ABB_URL}. "
-                      "If the site moved to a new address, set ABB_URL.")
+    # Loading the site too often is what gets an address blocked, so this mostly goes by how
+    # searches are doing (see abb.check), and it takes a few failures in a row to be a problem.
+    await abb.check(client)
+    if abb.fails < ABB_ALERT_AFTER:
+        return
+    if not config.ABB_PROXY:
+        hint = "If the site moved to a new address, set ABB_URL."
+    elif switches := vpn.recent_switches():
+        hint = (f"Tried {switches} other VPN server(s) in the last day. Check the storytime-vpn container's "
+                "logs; if the VPN is fine, the site may be down or have moved (set ABB_URL).")
+    else:
+        hint = "Check the storytime-vpn container's logs."
+    raise Problem(f"AudiobookBay isn't working at {config.ABB_URL}: {abb.last_error}. {hint}")
 
 
 async def _prowlarr(client: httpx.AsyncClient) -> None:
@@ -73,7 +78,7 @@ def _checks() -> dict:
     if config.ABS_URL:
         checks["Audiobookshelf"] = (_audiobookshelf, 2)
     if config.ABB_ENABLED:
-        checks["AudiobookBay"] = (_audiobookbay, 3)
+        checks["AudiobookBay"] = (_audiobookbay, 1)  # counts its own failures
     if config.PROWLARR_READY:
         checks["Prowlarr"] = (_prowlarr, 3)
     return checks

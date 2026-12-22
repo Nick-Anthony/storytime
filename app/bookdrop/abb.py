@@ -15,7 +15,7 @@ from urllib.parse import quote, quote_plus, urljoin
 import httpx
 from bs4 import BeautifulSoup
 
-from . import config
+from . import config, vpn
 
 log = logging.getLogger("bookdrop.abb")
 
@@ -108,9 +108,66 @@ BACKOFF_SECONDS = 15 * 60
 _search_cache: dict[str, tuple[float, list[dict]]] = {}
 _down_until = 0.0
 
+# How it's going, for the health check. Searches count too, so the site is only loaded just to
+# check on it when nobody has searched for a while.
+fails = 0            # failures in a row, at least BACKOFF_SECONDS apart
+last_error = ""
+_last_try = 0.0
+_tasks: set[asyncio.Task] = set()
+
 
 class Unavailable(Exception):
-    pass
+    """AudiobookBay isn't usable. `blocked`: it may be refusing this address, so another may work."""
+
+    def __init__(self, message: str, blocked: bool = False):
+        super().__init__(message)
+        self.blocked = blocked
+
+
+# ProxyError: through the VPN, a site that doesn't answer shows up as the proxy failing.
+_NO_ANSWER = (httpx.TimeoutException, httpx.NetworkError, httpx.ProxyError, httpx.RemoteProtocolError)
+
+
+def _check_status(r: httpx.Response) -> None:
+    if r.status_code in (403, 429) or r.status_code >= 500:
+        raise Unavailable(f"answered HTTP {r.status_code}", blocked=r.status_code in (403, 429))
+    r.raise_for_status()
+
+
+def _worked() -> None:
+    global fails, last_error, _last_try
+    fails, last_error, _last_try = 0, "", time.time()
+
+
+def _failed(e: Exception) -> str:
+    """Leave the site alone for a while and, if it may be blocking us, move the VPN meanwhile."""
+    global fails, last_error, _last_try, _down_until
+    why = str(e) if isinstance(e, Unavailable) else f"{type(e).__name__}: {e}".rstrip(": ")
+    if time.time() < _down_until:
+        return why  # another request already reported this
+    fails += 1
+    last_error, _last_try = why, time.time()
+    _down_until = time.time() + BACKOFF_SECONDS
+    if vpn.enabled() and (e.blocked if isinstance(e, Unavailable) else True):
+        task = asyncio.create_task(vpn.switch(why))
+        _tasks.add(task)
+        task.add_done_callback(_tasks.discard)
+    return why
+
+
+async def check(client: httpx.AsyncClient) -> None:
+    """Load the front page, but only if nothing has used the site lately. Updates `fails`."""
+    hours = config.ABB_RETRY_HOURS if fails else config.ABB_CHECK_HOURS
+    if time.time() < max(_down_until, _last_try + hours * 3600):
+        return
+    try:
+        r = await http(client).get(config.ABB_URL + "/", headers=HEADERS, timeout=TIMEOUT,
+                                   follow_redirects=True)
+        _check_status(r)
+    except (*_NO_ANSWER, httpx.HTTPStatusError, Unavailable) as e:
+        _failed(e)
+    else:
+        _worked()
 
 
 _proxied: httpx.AsyncClient | None = None
@@ -130,8 +187,10 @@ def http(client: httpx.AsyncClient) -> httpx.AsyncClient:
 async def _details(client: httpx.AsyncClient, url: str) -> dict | None:
     if url in _cache:
         return _cache[url]
+    if time.time() < _down_until:
+        return None  # blocked partway through this search: don't keep asking
     r = await client.get(url, headers=HEADERS, timeout=TIMEOUT, follow_redirects=True)
-    r.raise_for_status()
+    _check_status(r)
     info = parse_details(r.text)
     if info:
         async with _lock:
@@ -141,7 +200,6 @@ async def _details(client: httpx.AsyncClient, url: str) -> dict | None:
 
 
 async def search(client: httpx.AsyncClient, query: str) -> list[dict]:
-    global _down_until
     key = " ".join(query.lower().split())
     hit = _search_cache.get(key)
     if hit and time.time() - hit[0] < SEARCH_CACHE_SECONDS:
@@ -159,17 +217,14 @@ async def search(client: httpx.AsyncClient, query: str) -> list[dict]:
                                  headers=HEADERS, timeout=TIMEOUT, follow_redirects=True)
             if r.status_code == 404 and page > 1:
                 break
-            if r.status_code in (403, 429) or r.status_code >= 500:
-                raise Unavailable(f"answered HTTP {r.status_code}")
-            r.raise_for_status()
+            _check_status(r)
             posts += parse_search(r.text, base)
             has_next = f"/page/{page + 1}/" in r.text
             if not has_next or len(posts) >= config.ABB_MAX_RESULTS:
                 break
-    except (httpx.TimeoutException, httpx.NetworkError, Unavailable) as e:
-        _down_until = time.time() + BACKOFF_SECONDS
-        why = str(e) if isinstance(e, Unavailable) else f"{type(e).__name__}: {e}".rstrip(": ")
-        raise Unavailable(f"not answering ({why}); skipping it for {BACKOFF_SECONDS // 60} min")
+    except (*_NO_ANSWER, Unavailable) as e:
+        raise Unavailable(f"not answering ({_failed(e)}); skipping it for {BACKOFF_SECONDS // 60} min")
+    _worked()
     posts = posts[:config.ABB_MAX_RESULTS]
 
     sem = asyncio.Semaphore(DETAIL_CONCURRENCY)
@@ -178,7 +233,9 @@ async def search(client: httpx.AsyncClient, query: str) -> list[dict]:
         async with sem:
             try:
                 info = await _details(client, post["url"])
-            except httpx.HTTPError as e:
+            except (httpx.HTTPError, Unavailable) as e:
+                if isinstance(e, Unavailable) and e.blocked:
+                    _failed(e)
                 log.info("couldn't read %s: %s", post["url"], e)
                 return None
         if not info:
@@ -197,7 +254,8 @@ async def search(client: httpx.AsyncClient, query: str) -> list[dict]:
         }
 
     results = [r for r in await asyncio.gather(*(one(p) for p in posts)) if r]
-    _search_cache[key] = (time.time(), results)
+    if time.time() >= _down_until:  # don't keep a list that a block cut short
+        _search_cache[key] = (time.time(), results)
     if len(_search_cache) > 300:
         _search_cache.pop(next(iter(_search_cache)))
     return [dict(r) for r in results]

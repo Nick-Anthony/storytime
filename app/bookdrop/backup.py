@@ -36,7 +36,7 @@ PREFIX = "storytime-"
 
 
 def enabled() -> bool:
-    return os.path.isdir(config.BACKUP_SOURCE) and os.path.isdir(config.BACKUP_DIR)
+    return config.BACKUP_ENABLED and os.path.isdir(config.BACKUP_SOURCE) and os.path.isdir(config.BACKUP_DIR)
 
 
 def _is_db(name: str) -> bool:
