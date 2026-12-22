@@ -12,8 +12,9 @@
 # Everything joins the existing "homelab" network, so your Cloudflare tunnel can reach
 # storytime:8080 and storytime-abs:80 by name. Never publish Prowlarr through the tunnel.
 #
-# No audiobooks are stored on this server: they stay on TorBox and stream through the mount.
-# Audiobookshelf only sees the books requested through Story Time (folders of links in
+# Requested books are downloaded to APPDATA_DIR/library. When the disk is nearly full (or with
+# DOWNLOAD_BOOKS=false) they stay on TorBox and stream through the mount instead.
+# Audiobookshelf only sees the books requested through Story Time (and any you add yourself, in
 # APPDATA_DIR/library), not the rest of your TorBox account (Stremio, movies, music...).
 # rclone keeps a small read cache (default 5 GB, files dropped after 3 days).
 
@@ -112,6 +113,9 @@ services:
       - NTFY_URL=${NTFY_URL:-https://ntfy.sh}
       - NTFY_TOPIC=${NTFY_TOPIC:-}
       - NTFY_TOKEN=${NTFY_TOKEN:-}
+      - DOWNLOAD_BOOKS=${DOWNLOAD_BOOKS:-true}
+      - MIN_FREE_GB=${MIN_FREE_GB:-10}
+      - STORAGE_REPORT_DAY=${STORAGE_REPORT_DAY:-1}
       - BACKUP_ENABLED=${BACKUP_ENABLED:-false}
       - BACKUP_KEEP=${BACKUP_KEEP:-14}
       - BACKUP_HOUR=${BACKUP_HOUR:-3}

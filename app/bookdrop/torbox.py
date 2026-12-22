@@ -67,6 +67,19 @@ async def add(client: httpx.AsyncClient, *, magnet: str | None, torrent: bytes |
     return int(torrent_id)
 
 
+async def download_link(client: httpx.AsyncClient, torrent_id: int, file_id: int) -> str:
+    """A temporary direct link to one file. Keep it out of logs: it works for anyone who has it."""
+    r = await client.get(
+        f"{config.TORBOX_BASE}/torrents/requestdl",
+        params={"token": config.TORBOX_API_KEY, "torrent_id": torrent_id, "file_id": file_id},
+        headers=_headers(), timeout=30,
+    )
+    url = _data(r)
+    if not isinstance(url, str) or not url.startswith("https://"):
+        raise TorBoxError("TorBox did not return a download link")
+    return url
+
+
 async def my_torrents(client: httpx.AsyncClient) -> list[dict]:
     r = await client.get(
         f"{config.TORBOX_BASE}/torrents/mylist",

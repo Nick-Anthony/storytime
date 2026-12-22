@@ -1,5 +1,5 @@
 """Nightly backup of the app-data folder: her listening progress (Audiobookshelf), the request
-list, Prowlarr's setup. Books aren't included; they live on TorBox.
+list, Prowlarr's setup. Audiobook files aren't included, only links to TorBox.
 
 Databases are copied with SQLite's own backup, so a copy taken while Audiobookshelf is
 running is still consistent. Archives: BACKUP_DIR/storytime-YYYY-MM-DD-HHMM.tar.gz, newest
@@ -21,6 +21,7 @@ log = logging.getLogger("bookdrop.backup")
 
 # Folders not worth backing up (rebuildable, or caches), relative to the app-data folder.
 SKIP_DIRS = {
+    "library/.incoming",
     "rclone-cache",
     "audiobookshelf/metadata/cache",
     "audiobookshelf/metadata/logs",
@@ -79,6 +80,8 @@ def make_backup() -> str:
                     if any(name.startswith(db) and name != db for db in dbs):
                         continue
                     path = os.path.join(root, name)
+                    if rel_root.split("/")[0] == "library" and not os.path.islink(path):
+                        continue  # audiobooks stored here are far too big to copy every night
                     arc = f"{rel_root}/{name}".lstrip("/")
                     if name in dbs and not os.path.islink(path):
                         copy = os.path.join(tmp, "db.copy")
