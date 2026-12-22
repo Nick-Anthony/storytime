@@ -1,25 +1,36 @@
 # Story Time
 
-A simple audiobook request site for the family. **No audiobooks are stored on your server.** They stay on TorBox and stream through a read-only mount.
+A simple audiobook request site for the family. Requested books are fetched through TorBox and stored on your server, with an alert once a month about how much space is left.
 
 1. She searches for a title or author on the Story Time site.
 2. Story Time searches **AudiobookBay** (built in) and any indexers you add to Prowlarr, then asks TorBox which results are already cached. **By default only cached books are shown**, so whatever she picks is ready in minutes.
 3. Each result gets a cover image and a clean title and author, from Apple Books (or Open Library if Apple has no match).
-4. When she taps **Get this book**, the book is added to your TorBox account. TorBox's WebDAV is mounted by rclone, so the book shows up as a folder. Story Time then adds a small `Author/Title` folder of links to it in the library, so Audiobookshelf only ever sees the books she requested, not the rest of your TorBox account (Stremio, movies, music).
-5. Audiobookshelf reads its library from those links. Story Time triggers a scan, then a quick match against Audible for the cover, title, author and narrator.
+4. When she taps **Get this book**, the book is added to your TorBox account and downloaded from there into an `Author/Title` folder in the library. If your disk is nearly full, Story Time adds links to the book on TorBox instead (its WebDAV is mounted by rclone), and it streams from there.
+5. Story Time triggers an Audiobookshelf scan, then a quick match against Audible for the cover, title, author and narrator. Audiobookshelf only ever sees the library folder, not the rest of your TorBox account (Stremio, movies, music).
 6. The book shows up in **AudioBooth** on her iPhone. She can stream it or download it for offline listening, and her place is saved on the server.
 
 ```
 iPhone ─ Safari ─► Cloudflare ─► storytime:8080 ─► storytime-prowlarr ─► indexers (via flaresolverr)
-                                      ├─► TorBox API: cached check, add to account
+                                      ├─► TorBox API: cached check, add to account, download
+                                      │        └─► library/Author/Title ─► storytime-abs
                                       └─► rescan + match in Audiobookshelf
 
 TorBox WebDAV ─► storytime-rclone mount /mnt/torbox (read-only, 5 GB / 3-day cache)
-                     └─► library/Author/Title (links to requested books only) ─► storytime-abs
+                     └─► links in library/Author/Title, for books that didn't fit
 iPhone ─ AudioBooth ─► Cloudflare ─► storytime-abs:80 ◄───────────────────────────────────┘
 ```
 
 **Every few hours (6 by default), Story Time checks that every book she has requested is still in your TorBox account.** If TorBox has dropped one, Story Time adds it back. The same torrent comes back under the same folder name, so Audiobookshelf keeps her listening position.
+
+## Storage
+
+Books are stored in `APPDATA_DIR/library` (`/home/nick/storytime/library`), usually 0.3 to 1 GB each.
+
+- **Monthly alert:** on the 1st at 9am (`STORAGE_REPORT_DAY`), you get an ntfy alert with the free space, how many books are stored, roughly how many more fit, and the biggest ones. The first one comes soon after you deploy this version.
+- **Nearly full:** Story Time always leaves 10 GB free (`MIN_FREE_GB`). A book that doesn't fit streams from TorBox instead, and you get an alert.
+- **To free up space,** delete a book's audio files on the server, for example `sudo rm -r "/home/nick/storytime/library/Author/Title"`. If it was requested through Story Time, it comes back within a few hours as links to TorBox, taking no space, and her place is kept. Books you copied there yourself are gone for good.
+- **To store nothing here,** set `DOWNLOAD_BOOKS=false`. New books then only stream from TorBox.
+- Books requested before this version stay as links to TorBox.
 
 ## What you need
 
@@ -106,15 +117,17 @@ You'll get an alert when:
 - **She asks for a book that isn't cached on TorBox.** Instead of "not ready", she sees an **Ask for it** button. The alert opens a page with **Add to TorBox** (starts a real download; it appears in her library by itself when it finishes) and **Not available**. You can also just add the book in TorBox yourself: Story Time checks every 30 minutes and picks it up. If it becomes cached on its own, it's fetched automatically.
 - **A request fails**, with the reason.
 - **Something breaks:** the TorBox mount, TorBox itself, Audiobookshelf, AudiobookBay or Prowlarr. One alert when it breaks, one when it's working again. Checked every 10 minutes. AudiobookBay is the exception: it's only loaded every 6 hours if nobody has searched, and hourly while it's failing, so it can take a few hours to hear about.
+- **Once a month:** how much storage is left (see Storage).
+- **A book doesn't fit** on the server and will stream from TorBox instead.
 - **A backup fails**, if you turn backups on.
 
 Without `NTFY_TOPIC`, requests still go on the wishlist, but you only see them in `docker logs storytime`.
 
 ## Backups
 
-**Off by default.** To turn them on, set `BACKUP_ENABLED=true` and redeploy. Without them, a dead disk means losing her listening progress and the request list (the TorBox books themselves are safe).
+**Off by default.** To turn them on, set `BACKUP_ENABLED=true` and redeploy. Without them, a dead disk means losing her listening progress and the request list (books requested through Story Time are still on TorBox).
 
-When on: every night at 3am (`BACKUP_HOUR`, in `TZ`), Story Time saves the whole app-data folder to `BACKUP_DIR` as `storytime-YYYY-MM-DD-HHMM.tar.gz`, keeping the newest 14 (`BACKUP_KEEP`). That covers her listening progress, bookmarks and users (Audiobookshelf), the request list and library links (Story Time) and Prowlarr's setup. TorBox books aren't included, but audiobook files you put in the library folder yourself are, in every archive.
+When on: every night at 3am (`BACKUP_HOUR`, in `TZ`), Story Time saves the whole app-data folder to `BACKUP_DIR` as `storytime-YYYY-MM-DD-HHMM.tar.gz`, keeping the newest 14 (`BACKUP_KEEP`). That covers her listening progress, bookmarks and users (Audiobookshelf), the request list and library links (Story Time) and Prowlarr's setup. Audiobook files aren't included.
 
 - Databases are copied safely while running, so there's no need to stop anything.
 - Put `BACKUP_DIR` on another disk (a NAS share or USB drive) if you can, so a dead disk doesn't take the backups with it.
@@ -168,6 +181,9 @@ When this repo changes, open the stack in Portainer and click **Pull and redeplo
 | `ALLOW_UNCACHED` | `true` lets her start uncached downloads herself, instead of asking you |
 | `NTFY_TOPIC` | Your ntfy topic for alerts and book requests (see above) |
 | `NTFY_URL`, `NTFY_TOKEN` | Your own ntfy server and its token (default `https://ntfy.sh`, no token) |
+| `DOWNLOAD_BOOKS` | Store requested books on this server (default `true`). `false` streams them from TorBox |
+| `MIN_FREE_GB` | Disk space to always leave free (default `10`) |
+| `STORAGE_REPORT_DAY` | Day of the month for the storage alert (default `1`, `0` = never) |
 | `BACKUP_ENABLED` | `true` turns on nightly backups (default `false`) |
 | `BACKUP_DIR` | Where nightly backups go on the host (default `/home/nick/storytime-backups`) |
 | `BACKUP_KEEP`, `BACKUP_HOUR`, `TZ` | How many backups to keep (`14`), when (`3`), in which time zone (`America/New_York`) |
@@ -177,7 +193,7 @@ When this repo changes, open the stack in Portainer and click **Pull and redeplo
 
 ## Things to know
 
-- **Your whole TorBox account shows up in the mount, but not in Audiobookshelf.** Audiobookshelf reads `/audiobooks`, which only holds links to the books requested through Story Time. Using the same TorBox account for Stremio is fine.
+- **Your whole TorBox account shows up in the mount, but not in Audiobookshelf.** Audiobookshelf reads `/audiobooks`, which only holds the books requested through Story Time and any you add yourself. Using the same TorBox account for Stremio is fine.
 - **Don't point an Audiobookshelf library at `/torbox`.** That's the raw mount, with everything in your TorBox account.
 - **Deleting a book from TorBox's dashboard** (or through the read-only mount) removes it. The re-add check will bring it back if it's still in her request list.
 - **If the rclone container restarts,** the others pick up the fresh mount by themselves. If a book won't play, restart `storytime-abs`.
@@ -204,7 +220,9 @@ When this repo changes, open the stack in Portainer and click **Pull and redeplo
 - `backup.py`: nightly backups of the app-data folder.
 - `suggest.py`: spelling help. Type-ahead titles from Apple Books, and when a search finds nothing, a retry with the corrected title or author ("Showing results for …").
 - `torbox.py`: the cached check, adding books, and status.
-- `library.py`: refreshes the WebDAV listing, finds the folder in the mount, links its audio files into `library/Author/Title`, then scans and matches in Audiobookshelf.
+- `download.py`: downloads a book's files from TorBox into the library.
+- `storage.py`: free-space checks and the monthly storage alert.
+- `library.py`: for books that aren't downloaded, refreshes the WebDAV listing, finds the folder in the mount, links its audio files into `library/Author/Title`, then scans and matches in Audiobookshelf.
 - `jobs.py`: requests (saved in `storytime/jobs.json` under `APPDATA_DIR`), plus the re-add check.
 - `covers.py`: covers and titles from Apple Books, then Open Library.
 - `auth.py`: Google and password sign-in.

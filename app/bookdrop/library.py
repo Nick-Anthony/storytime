@@ -1,5 +1,8 @@
 """Getting a TorBox download to show up in Audiobookshelf.
 
+Books are normally downloaded into the library (download.py). When that's off or fails, they're
+linked from the TorBox mount instead:
+
 TorBox WebDAV (mounted by rclone) -> folder appears in the mount -> Audiobookshelf scans the
 mount -> we find the new item and quick-match it so it gets a proper cover, title and author.
 """
@@ -79,6 +82,20 @@ KEEP_EXT = {
 }
 
 
+def book_path(author: str, title: str) -> str:
+    """A book's folder, relative to the library, e.g. "Sarah J. Maas/A Court of Thorns and Roses"."""
+    return f"{safe_name(author, 'Unknown Author')}/{safe_name(title, 'Untitled')}"
+
+
+def stored_here(rel_path: str) -> bool:
+    """True if the book's audio is really on this server, not just links to TorBox."""
+    for root, _, files in os.walk(os.path.join(config.LIBRARY_DIR, *rel_path.split("/"))):
+        if any(os.path.splitext(f)[1].lower() in AUDIO_EXT and not os.path.islink(os.path.join(root, f))
+               for f in files):
+            return True
+    return False
+
+
 def _link_book(entry: str, author: str, title: str, rel_path: str | None) -> str:
     """Mirror one download into LIBRARY_DIR as real folders holding per-file links.
 
@@ -89,7 +106,7 @@ def _link_book(entry: str, author: str, title: str, rel_path: str | None) -> str
     """
     src = os.path.join(config.TORBOX_MOUNT_DIR, entry)
     if not rel_path:
-        rel_path = f"{safe_name(author, 'Unknown Author')}/{safe_name(title, 'Untitled')}"
+        rel_path = book_path(author, title)
     dest = os.path.join(config.LIBRARY_DIR, *rel_path.split("/"))
 
     pairs: list[tuple[str, str]] = []  # (target on the mount, path inside the book folder)

@@ -1,7 +1,8 @@
 """Book requests.
 
-A request: add to TorBox -> wait until TorBox has it -> wait for its folder to appear in the
-rclone mount -> Audiobookshelf scan -> quick match. Nothing is copied to this server.
+A request: add to TorBox -> wait until TorBox has it -> download it into the library ->
+Audiobookshelf scan -> quick match. If it can't be downloaded (disk nearly full, or
+DOWNLOAD_BOOKS=false), wait for its folder in the rclone mount and link to that instead.
 
 Finished requests are kept (even when hidden from "My books") so the healer can re-add any
 book that disappears from the TorBox account. Same torrent = same folder name, so
@@ -16,7 +17,7 @@ import uuid
 
 import httpx
 
-from . import auth, config, library, notify, torbox
+from . import auth, config, download, library, notify, storage, torbox
 
 log = logging.getLogger("bookdrop.jobs")
 
@@ -146,8 +147,7 @@ def get(job_id: str) -> dict | None:
     return _jobs.get(job_id)
 
 
-def _size(b: float) -> str:
-    return f"{b / 1e9:.1f} GB" if b >= 1e9 else f"{b / 1e6:.0f} MB"
+_size = storage.size
 
 
 async def _announce_wish(job: dict) -> None:
@@ -241,7 +241,9 @@ async def _run(job: dict) -> None:
                 _save()
             t = await _wait_ready(client, job)
             job["torrent_name"] = t.get("name") or job["release_title"]
-            await _link(client, job)
+            if not await _download(client, job, t):
+                await _link(client, job)
+            await _show_in_abs(client, job)
             _update(job, status="done", progress=1.0, message="Ready in your library")
             log.info("finished %s (%s)", job["title"], job["folder"])
         if job.get("uncached"):
@@ -294,8 +296,31 @@ async def _wait_ready(client: httpx.AsyncClient, job: dict) -> dict:
         await asyncio.sleep(15)
 
 
+async def _download(client: httpx.AsyncClient, job: dict, t: dict) -> bool:
+    """Put the book's files on this server. False if it has to stream from TorBox instead."""
+    if not config.DOWNLOAD_BOOKS:
+        return False
+    lib_path = job.get("lib_path") or library.book_path(job.get("author", ""), job.get("title", ""))
+
+    def progress(p: float) -> None:
+        _update(job, status="linking", progress=round(0.6 + p * 0.2, 3), message=f"Downloading it ({p:.0%})")
+
+    progress(0)
+    try:
+        await download.book(client, t, job["id"], lib_path, progress)
+    except Exception as e:
+        log.warning("not storing %s here, linking to TorBox instead: %s", job["title"], e)
+        if isinstance(e, download.NoRoom):
+            await notify.send(f"{config.APP_NAME}: not enough space",
+                              f"\u201c{job['title']}\u201d will stream from TorBox instead: {e}.",
+                              priority=4, tags=["warning"])
+        return False
+    _update(job, folder=job["torrent_name"], lib_path=lib_path, progress=0.8, message="Adding it to your library")
+    return True
+
+
 async def _link(client: httpx.AsyncClient, job: dict) -> None:
-    """Wait for the folder in the mount, then get Audiobookshelf to pick it up and match it."""
+    """Wait for the folder in the mount, then link its files into the library."""
     _update(job, status="linking", progress=0.65, message="Adding it to your library (can take up to 15 minutes)")
     started = time.time()
     while True:
@@ -309,20 +334,27 @@ async def _link(client: httpx.AsyncClient, job: dict) -> None:
     lib_path = await library.link_book(folder, job.get("author", ""), job.get("title", ""), job.get("lib_path"))
     _update(job, folder=folder, lib_path=lib_path, progress=0.8)
 
+
+async def _show_in_abs(client: httpx.AsyncClient, job: dict) -> None:
+    """Get Audiobookshelf to pick the book up, then match it."""
+    lib_path = job["lib_path"]
     if not library.abs_configured():
         log.warning("ABS_TOKEN/ABS_LIBRARY_ID not set: Audiobookshelf will only find it on its next scheduled scan")
         return
 
-    # One scan reads every new file through the TorBox mount, which can take minutes for a big
-    # single MP3. Ask again only every few minutes; asking sooner just gets "Already scanning".
+    # For a linked book, one scan reads every new file through the TorBox mount, which can take
+    # minutes for a big single MP3. Ask again only every few minutes; asking sooner just gets
+    # "Already scanning". Files stored here are read in seconds.
+    stored = await asyncio.to_thread(library.stored_here, lib_path)
+    rescan, poll = (60, 5) if stored else (ABS_RESCAN_SECONDS, 20)
     started = time.time()
     last_scan = 0.0
     item = None
     while not item:
-        if time.time() - last_scan > ABS_RESCAN_SECONDS:
+        if time.time() - last_scan > rescan:
             await library.scan(client)
             last_scan = time.time()
-        await asyncio.sleep(20)
+        await asyncio.sleep(poll)
         item = await library.find_item(client, lib_path)
         if not item and time.time() - started > ABS_WAIT_SECONDS:
             raise RuntimeError("Audiobookshelf couldn't add it (it may not have been able to read the files)")
@@ -353,6 +385,8 @@ async def relink_all() -> int:
     books got a new library path (ones Audiobookshelf hasn't seen yet)."""
     count = 0
     for job in [j for j in _jobs.values() if j["status"] == "done" and j.get("folder")]:
+        if job.get("lib_path") and await asyncio.to_thread(library.stored_here, job["lib_path"]):
+            continue  # it's on this server. If you delete it to save space, it's linked again here.
         entry = await library.find_in_mount(job.get("torrent_name") or job["folder"])
         if not entry:
             continue  # not on TorBox right now; heal_once re-adds it

@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import abb, auth, backup, config, covers, demo, health, jobs, library, notify, prowlarr, suggest, torbox
+from . import abb, auth, backup, config, covers, demo, health, jobs, library, notify, prowlarr, storage, suggest, torbox
 from .titles import audio_format, clean, group_key, overlap
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -57,6 +57,8 @@ async def lifespan(_app: FastAPI):
     _tasks = []
     if not config.DEMO:
         _tasks.append(asyncio.create_task(health.run_forever()))
+    if not config.DEMO and notify.enabled() and config.STORAGE_REPORT_DAY > 0:
+        _tasks.append(asyncio.create_task(storage.run_forever()))
     if backup.enabled():
         _tasks.append(asyncio.create_task(backup.run_forever()))
     if not notify.enabled():

@@ -85,6 +85,14 @@ NTFY_TOKEN = _env("NTFY_TOKEN")  # only for a protected topic or your own ntfy s
 HEALTH_INTERVAL_MINUTES = float(_env("HEALTH_INTERVAL_MINUTES", "10"))
 WISH_CHECK_MINUTES = float(_env("WISH_CHECK_MINUTES", "30"))
 
+# ---- Storing books on this server ----
+# Download requested books into the library. false = only link to them on TorBox, using no space.
+DOWNLOAD_BOOKS = _flag("DOWNLOAD_BOOKS", True)
+# Always leave this much of the disk free; books that don't fit are linked instead.
+MIN_FREE_GB = float(_env("MIN_FREE_GB", "10"))
+# Day of the month for the storage alert (0 = never).
+STORAGE_REPORT_DAY = min(int(_env("STORAGE_REPORT_DAY", "1")), 28)
+
 # ---- Nightly backups (off unless BACKUP_ENABLED=true) ----
 BACKUP_ENABLED = _flag("BACKUP_ENABLED", False)
 # The whole app-data folder is mounted at BACKUP_SOURCE; archives go to BACKUP_DIR.
